@@ -1,13 +1,3 @@
-function Yesil-Cubuk {
-    param([string]$Etiket, [int]$Yuzde)
-    if ($Yuzde -gt 100) { $Yuzde = 100 }
-    if ($Yuzde -lt 0) { $Yuzde = 0 }
-    $dolu = [math]::Floor($Yuzde / 4)
-    $bos = 25 - $dolu
-    $bar = (([string][char]0x2588) * $dolu) + (([string][char]0x2591) * $bos)
-    Write-Host -NoNewline "`r$Etiket [$bar] %$Yuzde   " -ForegroundColor Green
-}
-
 function Resmi-Iso-Indir {
     param([string]$HedefKlasor)
     Write-Host "`n--- WINDOWS VERSION / SURUM SECIMI ---" -ForegroundColor Cyan
@@ -16,28 +6,13 @@ function Resmi-Iso-Indir {
     $surumSec = Read-Host "Version / Surum Secin (1 veya 2)"
     if ($surumSec -notin @("1","2")) { return $null }
 
-    Write-Host "`n--- LANGUAGE / DIL SECIMI ---" -ForegroundColor Cyan
-    Write-Host "1 - Turkce (tr-TR)" -ForegroundColor Yellow
-    Write-Host "2 - English US (en-US)" -ForegroundColor Yellow
-    Write-Host "3 - Deutsch (de-DE)" -ForegroundColor Yellow
-    Write-Host "4 - Francais (fr-FR)" -ForegroundColor Yellow
-    $dilSec = Read-Host "Language / Dil Secin (1-4)"
-    $dilKod = "tr-TR"
-    if ($dilSec -eq "2") { $dilKod = "en-US" }
-    elseif ($dilSec -eq "3") { $dilKod = "de-DE" }
-    elseif ($dilSec -eq "4") { $dilKod = "fr-FR" }
-
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
-    $dosyaAdi = if ($surumSec -eq "1") { "Win11_${dilKod}_x64.iso" } else { "Win10_${dilKod}_x64.iso" }
-    $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
-    if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
-
     $relDosya = if ($surumSec -eq "1") { "MCT11.exe" } else { "MCT10.exe" }
     $mctUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/$relDosya"
     $mctExe = "$env:TEMP\$relDosya"
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
 
-    Write-Host "`n[1/2] GitHub Release uzerinden resmi arac cekiliyor ($relDosya)..." -ForegroundColor Cyan
+    Write-Host "`n[1/2] GitHub Release uzerinden resmi Microsoft araci cekiliyor ($relDosya)..." -ForegroundColor Cyan
     Start-Process "curl.exe" -ArgumentList "-L `"$mctUrl`" -o `"$mctExe`" --silent" -Wait
 
     if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
@@ -45,28 +20,23 @@ function Resmi-Iso-Indir {
         return $null
     }
 
-    Write-Host "[2/2] Tarayicisiz arka planda $dosyaAdi olusturuluyor (Internet hiziniza gore 5-15 dk surer)..." -ForegroundColor Yellow
-    $arg = "/Eula Accept /Retail /MediaArch x64 /MediaLangCode $dilKod /MediaEdition Professional /Action CreateMedia /MediaPayloadPath `"$isoTamYol`""
-    $proc = Start-Process -FilePath $mctExe -ArgumentList $arg -PassThru
-    $sayac = 0
-    while (-not $proc.HasExited) {
-        $sayac++
-        $esd = Get-ChildItem -Path "C:\`$Windows.~WS" -Recurse -Filter "*.esd" -ErrorAction SilentlyContinue | Select-Object -First 1
-        $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } elseif ($esd) { $esd.Length } else { 0 }
-        $gb = [math]::Round($boyut / 1GB, 2)
-        $yuzde = if ($boyut -gt 0) { [math]::Min(98, [math]::Round(($boyut / 5500000000) * 100)) } else { [math]::Min(15, [math]::Floor($sayac / 3)) }
-        Yesil-Cubuk "[ISO] Otomatik Indiriliyor ($gb GB)" $yuzde
-        Start-Sleep -Seconds 2
-    }
-    Yesil-Cubuk "[ISO] Tamamlandi" 100
-    Write-Host ""
-    Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
-    Remove-Item "C:\`$Windows.~WS" -Recurse -Force -ErrorAction SilentlyContinue
+    $baslangic = Get-Date
+    Write-Host "[2/2] Resmi Microsoft Araci aciliyor!" -ForegroundColor Green
+    Write-Host " -> Acilan pencerede: Dil/Surum secin > 'ISO dosyasi' secin > '$HedefKlasor' klasorune kaydedin." -ForegroundColor Yellow
+    Write-Host " -> Arka planda ISO olusumu otomatik izleniyor..." -ForegroundColor Cyan
 
-    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4000000000) {
-        return $isoTamYol
+    $proc = Start-Process -FilePath $mctExe -ArgumentList "/Eula Accept" -PassThru
+    while (-not $proc.HasExited) {
+        Start-Sleep -Seconds 3
     }
-    Write-Host "ERROR: ISO olusturulamadi! Disk alaninizi (en az 15 GB) kontrol edin." -ForegroundColor Red
+    Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
+
+    $bulunan = Get-ChildItem -Path $HedefKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4000000000 -and $_.LastWriteTime -gt $baslangic } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($bulunan) {
+        Write-Host "COMPLETED / YENI ISO ALGILANDI: $($bulunan.FullName)" -ForegroundColor Green
+        return $bulunan.FullName
+    }
+    Write-Host "ERROR: $HedefKlasor icinde yeni ISO bulunamadi veya islem iptal edildi!" -ForegroundColor Red
     return $null
 }
 
@@ -83,7 +53,7 @@ if ($sec -notin @("1","2","3","4")) { Read-Host "Invalid / Gecersiz secim! Enter
 
 if ($sec -eq "1") {
     $indirilen = Resmi-Iso-Indir "C:\WindowsISO"
-    if ($indirilen) { Write-Host "COMPLETED / ISO HAZIR: $indirilen" -ForegroundColor Green }
+    if ($indirilen) { Write-Host "ISO HAZIR: $indirilen" -ForegroundColor Green }
 }
 # --- 1. PARCANIN SONU ---
 if ($sec -eq "2") {
@@ -101,7 +71,7 @@ if ($sec -eq "2") {
             Write-Host "Bulunan ISO dosyalari:" -ForegroundColor Green
             $mevcut | Format-Table Name, @{N="GB";E={[math]::Round($_.Length/1GB,2)}} -AutoSize
         }
-        $isoYol = (Read-Host "ISO Full Path / ISO tam dosya yolu (orn: C:\WindowsISO\Win11_tr-TR_x64.iso)").Trim('"')
+        $isoYol = (Read-Host "ISO Full Path / ISO tam dosya yolu (orn: C:\WindowsISO\Windows.iso)").Trim('"')
     }
 
     if ($isoYol -and (Test-Path $isoYol)) {
