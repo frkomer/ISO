@@ -34,12 +34,12 @@ function Resmi-Iso-Indir {
 
     $mctUrl = if ($surumSec -eq "1") { "https://microsoft.com" } else { "https://microsoft.com" }
     $mctExe = "$env:TEMP\MCT_Auto.exe"
+    Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
     Write-Host "`n[1/2] Microsoft resmi motoru indiriliyor / Downloading official MS engine..." -ForegroundColor Cyan
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $mctUrl -OutFile $mctExe -UseBasicParsing -ErrorAction Stop
-    } catch {
-        Write-Host "ERROR: Microsoft sunucusuna baglanilamadi!" -ForegroundColor Red
+    Start-Process "curl.exe" -ArgumentList "-L -A `"Mozilla/5.0`" `"$mctUrl`" -o `"$mctExe`" --silent" -Wait
+
+    if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
+        Write-Host "ERROR: Microsoft motoru indirilemedi! Internet baglantinizi kontrol edin." -ForegroundColor Red
         return $null
     }
 
