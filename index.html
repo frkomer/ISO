@@ -32,14 +32,16 @@ function Resmi-Iso-Indir {
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
 
-    $mctUrl = if ($surumSec -eq "1") { "https://microsoft.com" } else { "https://microsoft.com" }
-    $mctExe = "$env:TEMP\MCT_Auto.exe"
+    $relDosya = if ($surumSec -eq "1") { "MCT11.exe" } else { "MCT10.exe" }
+    $mctUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/$relDosya"
+    $mctExe = "$env:TEMP\$relDosya"
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
-    Write-Host "`n[1/2] Microsoft resmi motoru indiriliyor / Downloading official MS engine..." -ForegroundColor Cyan
-    Start-Process "curl.exe" -ArgumentList "-L -A `"Mozilla/5.0`" `"$mctUrl`" -o `"$mctExe`" --silent" -Wait
+
+    Write-Host "`n[1/2] GitHub Release uzerinden resmi arac cekiliyor ($relDosya)..." -ForegroundColor Cyan
+    Start-Process "curl.exe" -ArgumentList "-L `"$mctUrl`" -o `"$mctExe`" --silent" -Wait
 
     if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
-        Write-Host "ERROR: Microsoft motoru indirilemedi! Internet baglantinizi kontrol edin." -ForegroundColor Red
+        Write-Host "ERROR: Release dosyasi indirilemedi! Baglantiyi kontrol edin." -ForegroundColor Red
         return $null
     }
 
@@ -177,16 +179,16 @@ if ($sec -eq "3") {
 # --- 2B SONU ---
 if ($sec -eq "4") {
     Write-Host "`n--- CREATE BOOTABLE USB / FORMAT USB HAZIRLAMA ---" -ForegroundColor Cyan
-    Write-Host "1 - Rufus Portable (Tek ISO ile hizli UEFI/MBR format USB hazirla)" -ForegroundColor Yellow
+    Write-Host "1 - Rufus Portable (GitHub Release uzerinden hizli UEFI/MBR format USB hazirla)" -ForegroundColor Yellow
     Write-Host "2 - Ventoy (Coklu ISO destekli teknik servis USB'si hazirla)" -ForegroundColor Yellow
     $uSec = Read-Host "Select Tool / Arac Secin (1 veya 2)"
 
     if ($uSec -eq "1") {
-        $rufusUrl = "https://" + "github" + ".com/pbatard/rufus/releases/download/v4.6/rufus-4.6p.exe"
+        $rufusUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/rufus.exe"
         $rufusExe = "$env:TEMP\rufus.exe"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $rufusUrl -OutFile $rufusExe -UseBasicParsing -ErrorAction SilentlyContinue
-        if (Test-Path $rufusExe) {
+        Remove-Item $rufusExe -Force -ErrorAction SilentlyContinue
+        Start-Process "curl.exe" -ArgumentList "-L `"$rufusUrl`" -o `"$rufusExe`" --silent" -Wait
+        if ((Test-Path $rufusExe) -and (Get-Item $rufusExe).Length -gt 1000000) {
             Write-Host "Rufus launching; will auto-remove when closed! / Rufus baslatiliyor, kapatinca silinecek!" -ForegroundColor Green
             Start-Process -FilePath $rufusExe -Wait
             Remove-Item $rufusExe -Force -ErrorAction SilentlyContinue
