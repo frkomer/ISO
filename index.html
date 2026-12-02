@@ -1,3 +1,6 @@
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
 function Yesil-Cubuk {
     param([string]$Etiket, [int]$Yuzde)
     if ($Yuzde -gt 100) { $Yuzde = 100 }
@@ -6,6 +9,26 @@ function Yesil-Cubuk {
     $bos = 25 - $dolu
     $bar = (([string][char]0x2588) * $dolu) + (([string][char]0x2591) * $bos)
     Write-Host -NoNewline "`r$Etiket [$bar] %$Yuzde   " -ForegroundColor Green
+}
+
+function UI-Tikla {
+    param($Kok, [string[]]$Isimler)
+    foreach ($ad in $Isimler) {
+        $kosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $ad)
+        $oge = $Kok.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $kosul)
+        if ($oge) {
+            try {
+                $inv = $oge.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $inv.Invoke(); return $true
+            } catch {
+                try {
+                    $sel = $oge.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+                    $sel.Select(); return $true
+                } catch {}
+            }
+        }
+    }
+    return $false
 }
 
 function Resmi-Iso-Indir {
@@ -34,29 +57,47 @@ function Resmi-Iso-Indir {
         return $null
     }
 
-    Write-Host "[2/2] Tam otomatik indirme baslatiliyor - Lutfen fareye dokunmayin..." -ForegroundColor Yellow
+    Write-Host "[2/2] UI Otomasyon motoru baslatiliyor (Adimlar otomatik tiklanacak)..." -ForegroundColor Yellow
     Start-Process -FilePath $mctExe -ArgumentList "/Eula Accept"
-    $ws = New-Object -ComObject WScript.Shell
+    $masaustu = [System.Windows.Automation.AutomationElement]::RootElement
     $adim = 0
-    $hazirSayac = 0
+    $sayac = 0
 
     while ($true) {
-        $kurulumProc = Get-Process | Where-Object { $_.MainWindowTitle -like "*Kurulumu*" -or $_.MainWindowTitle -like "*Setup*" } | Select-Object -First 1
-        if ($kurulumProc) {
-            $hazirSayac++
-            if ($adim -eq 0 -and $hazirSayac -ge 2) {
-                $null = $ws.AppActivate($kurulumProc.Id); Start-Sleep -Milliseconds 500
-                $ws.SendKeys("%i"); Start-Sleep -Milliseconds 300; $ws.SendKeys("{ENTER}")
-                $adim = 1
-            } elseif ($adim -eq 1 -and $hazirSayac -ge 5) {
-                $null = $ws.AppActivate($kurulumProc.Id); Start-Sleep -Milliseconds 500
-                $ws.SendKeys("{DOWN}"); Start-Sleep -Milliseconds 300; $ws.SendKeys("%i"); Start-Sleep -Milliseconds 300; $ws.SendKeys("{ENTER}")
-                $adim = 2
-            } elseif ($adim -eq 2 -and $hazirSayac -ge 8) {
-                $null = $ws.AppActivate($kurulumProc.Id); Start-Sleep -Milliseconds 700
-                $ws.SendKeys("%n"); Start-Sleep -Milliseconds 300
-                $ws.SendKeys("$isoTamYol{ENTER}")
-                $adim = 3
+        $sayac++
+        $pKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "SetupHostWindow")
+        $pencere = $masaustu.FindFirst([System.Windows.Automation.TreeScope]::Children, $pKosul)
+        if (-not $pencere) {
+            $procs = Get-Process | Where-Object { $_.MainWindowTitle -like "*Kurulumu*" -or $_.MainWindowTitle -like "*Setup*" }
+            if ($procs) {
+                $pencere = [System.Windows.Automation.AutomationElement]::FromHandle($procs[0].MainWindowHandle)
+            }
+        }
+
+        if ($pencere) {
+            if ($adim -eq 0) {
+                if (UI-Tikla $pencere @("İleri", "Next")) { $adim = 1; Start-Sleep -Seconds 2 }
+            } elseif ($adim -eq 1) {
+                if (UI-Tikla $pencere @("ISO dosyası", "ISO file")) {
+                    Start-Sleep -Milliseconds 600
+                    if (UI-Tikla $pencere @("İleri", "Next")) { $adim = 2; Start-Sleep -Seconds 2 }
+                }
+            } elseif ($adim -eq 2) {
+                $kKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "#32770")
+                $kaydetPencere = $pencere.FindFirst([System.Windows.Automation.TreeScope]::Children, $kKosul)
+                if (-not $kaydetPencere) { $kaydetPencere = $masaustu.FindFirst([System.Windows.Automation.TreeScope]::Children, $kKosul) }
+                if ($kaydetPencere) {
+                    $eKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+                    $kutu = $kaydetPencere.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $eKosul)
+                    if ($kutu) {
+                        $valPat = $kutu.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                        $valPat.SetValue($isoTamYol)
+                        Start-Sleep -Milliseconds 600
+                        if (UI-Tikla $kaydetPencere @("Kaydet", "Save")) { $adim = 3 }
+                    }
+                }
+            } elseif ($adim -eq 3) {
+                $null = UI-Tikla $pencere @("Son", "Finish")
             }
         } elseif ($adim -ge 3) {
             break
@@ -65,10 +106,10 @@ function Resmi-Iso-Indir {
         $esd = Get-ChildItem -Path "C:\`$Windows.~WS" -Recurse -Filter "*.esd" -ErrorAction SilentlyContinue | Select-Object -First 1
         $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } elseif ($esd) { $esd.Length } else { 0 }
         $gb = [math]::Round($boyut / 1GB, 2)
-        $yuzde = if ($boyut -gt 0) { [math]::Min(98, [math]::Round(($boyut / 5500000000) * 100)) } else { [math]::Min(15, $hazirSayac) }
+        $yuzde = if ($boyut -gt 0) { [math]::Min(98, [math]::Round(($boyut / 5500000000) * 100)) } else { [math]::Min(15, $sayac) }
         Yesil-Cubuk "[ISO] Otomatik Indiriliyor ($gb GB)" $yuzde
         Start-Sleep -Seconds 2
-        if ($hazirSayac -gt 900) { break }
+        if ($sayac -gt 1200) { break }
     }
     Yesil-Cubuk "[ISO] Tamamlandi" 100
     Write-Host ""
