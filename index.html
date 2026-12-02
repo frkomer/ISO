@@ -62,15 +62,17 @@ function Resmi-Iso-Indir {
     }
 
     Write-Host "`nOtomatik baglanti engellendi; resmi Microsoft sayfasi tarayicida aciliyor..." -ForegroundColor Yellow
+    $baslangic = Get-Date
     $msSayfa = if ($surumSec -eq "1") { "https://microsoft.com" } else { "https://microsoft.com" }
     Start-Process $msSayfa
-    Write-Host "Tarayicidan ISO indirmeyi baslatin. Dosya 'Indirilenler' klasorune indiginde otomatik algilanacak (Iptal: Ctrl+C)..." -ForegroundColor Cyan
+    Write-Host "Tarayicidan YENI ISO indirmeyi baslatin. Indirme bittiginde otomatik algilanacak (Iptal: Ctrl+C)..." -ForegroundColor Cyan
     $dlKlasor = Join-Path $env:USERPROFILE "Downloads"
     while ($true) {
         Start-Sleep -Seconds 3
-        $bulunan = Get-ChildItem -Path $dlKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4500000000 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $bulunan = Get-ChildItem -Path $dlKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4500000000 -and $_.LastWriteTime -gt $baslangic } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($bulunan) {
-            Write-Host "ISO bulundu / Detected: $($bulunan.FullName)" -ForegroundColor Green
+            Start-Sleep -Seconds 2
+            Write-Host "Yeni ISO bulundu / Detected: $($bulunan.FullName)" -ForegroundColor Green
             return $bulunan.FullName
         }
     }
