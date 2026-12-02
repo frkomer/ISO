@@ -1,12 +1,26 @@
+function Yesil-Cubuk {
+    param([string]$Etiket, [int]$Yuzde)
+    if ($Yuzde -gt 100) { $Yuzde = 100 }
+    if ($Yuzde -lt 0) { $Yuzde = 0 }
+    $dolu = [math]::Floor($Yuzde / 4)
+    $bos = 25 - $dolu
+    $bar = (([string][char]0x2588) * $dolu) + (([string][char]0x2591) * $bos)
+    Write-Host -NoNewline "`r$Etiket [$bar] %$Yuzde   " -ForegroundColor Green
+}
+
 function Resmi-Iso-Indir {
     param([string]$HedefKlasor)
-    Write-Host "`n--- WINDOWS VERSION / SURUM SECIMI ---" -ForegroundColor Cyan
-    Write-Host "1 - Windows 11 (En Guncel Resmi Surum)" -ForegroundColor Yellow
-    Write-Host "2 - Windows 10 (22H2 Resmi Surum)" -ForegroundColor Yellow
+    Write-Host "`n--- WINDOWS VERSION / SURUM SECIMI (Varsayilan: Turkce 64-bit) ---" -ForegroundColor Cyan
+    Write-Host "1 - Windows 11 (En Guncel Resmi Surum - Turkce x64)" -ForegroundColor Yellow
+    Write-Host "2 - Windows 10 (22H2 Resmi Surum - Turkce x64)" -ForegroundColor Yellow
     $surumSec = Read-Host "Version / Surum Secin (1 veya 2)"
     if ($surumSec -notin @("1","2")) { return $null }
 
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
+    $dosyaAdi = if ($surumSec -eq "1") { "Win11_Turkce_x64.iso" } else { "Win10_Turkce_x64.iso" }
+    $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
+    if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
+
     $relDosya = if ($surumSec -eq "1") { "MCT11.exe" } else { "MCT10.exe" }
     $mctUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/$relDosya"
     $mctExe = "$env:TEMP\$relDosya"
@@ -20,28 +34,48 @@ function Resmi-Iso-Indir {
         return $null
     }
 
-    $baslangic = Get-Date
-    Write-Host "[2/2] Resmi Microsoft Araci aciliyor!" -ForegroundColor Green
-    Write-Host " -> Acilan pencerede: Dil/Surum secin > 'ISO dosyasi' secin > '$HedefKlasor' klasorune kaydedin." -ForegroundColor Yellow
-    Write-Host " -> Arka planda ISO olusumu otomatik izleniyor..." -ForegroundColor Cyan
-
+    Write-Host "[2/2] Tam otomatik indirme baslatiliyor (Turkce 64-bit) - Lutfen fareye dokunmayin..." -ForegroundColor Yellow
     $proc = Start-Process -FilePath $mctExe -ArgumentList "/Eula Accept" -PassThru
+    $ws = New-Object -ComObject WScript.Shell
+    $adim = 0
+    $pencereHazirSayac = 0
+
     while (-not $proc.HasExited) {
-        Start-Sleep -Seconds 3
+        $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+        if ($p -and $p.MainWindowHandle -ne 0) {
+            $pencereHazirSayac++
+            if ($adim -eq 0 -and $pencereHazirSayac -ge 2) {
+                $null = $ws.AppActivate($p.Id); Start-Sleep -Milliseconds 500
+                $ws.SendKeys("{ENTER}"); $adim = 1
+            } elseif ($adim -eq 1 -and $pencereHazirSayac -ge 4) {
+                $null = $ws.AppActivate($p.Id); Start-Sleep -Milliseconds 500
+                $ws.SendKeys("{DOWN}{ENTER}"); $adim = 2
+            } elseif ($adim -eq 2 -and $pencereHazirSayac -ge 6) {
+                $null = $ws.AppActivate($p.Id); Start-Sleep -Milliseconds 700
+                $ws.SendKeys("%n"); Start-Sleep -Milliseconds 300
+                $ws.SendKeys("$isoTamYol{ENTER}"); $adim = 3
+            }
+        }
+        $esd = Get-ChildItem -Path "C:\`$Windows.~WS" -Recurse -Filter "*.esd" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } elseif ($esd) { $esd.Length } else { 0 }
+        $gb = [math]::Round($boyut / 1GB, 2)
+        $yuzde = if ($boyut -gt 0) { [math]::Min(98, [math]::Round(($boyut / 5500000000) * 100)) } else { [math]::Min(15, $pencereHazirSayac) }
+        Yesil-Cubuk "[ISO] Otomatik Indiriliyor ($gb GB)" $yuzde
+        Start-Sleep -Seconds 2
     }
+    Yesil-Cubuk "[ISO] Tamamlandi" 100
+    Write-Host ""
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
 
-    $bulunan = Get-ChildItem -Path $HedefKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4000000000 -and $_.LastWriteTime -gt $baslangic } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($bulunan) {
-        Write-Host "COMPLETED / YENI ISO ALGILANDI: $($bulunan.FullName)" -ForegroundColor Green
-        return $bulunan.FullName
+    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4000000000) {
+        return $isoTamYol
     }
-    Write-Host "ERROR: $HedefKlasor icinde yeni ISO bulunamadi veya islem iptal edildi!" -ForegroundColor Red
+    Write-Host "ERROR: ISO olusturulamadi! Eger pencereyi kapattiysaniz tekrar deneyin." -ForegroundColor Red
     return $null
 }
 
 Write-Host "=== WINDOWS ISO, UPGRADE & USB-LESS CLEAN FORMAT / ISO, YUKSELTME & USB'SIZ FORMAT ===" -ForegroundColor Cyan
-Write-Host "1 - Download Official Windows ISO      (Surum ve Dil secerek resmi Windows 10/11 ISO indir)" -ForegroundColor Yellow
+Write-Host "1 - Download Official Windows ISO      (Tam otomatik Turkce 64-bit Windows 10/11 ISO indir)" -ForegroundColor Yellow
 Write-Host "2 - In-Place Upgrade / Repair Windows  (USB'siz dosya/program silmeden Windows yukselt/onar)" -ForegroundColor Yellow
 Write-Host "3 - USB-Less Clean Format (10GB Boot)  (USB'siz 10GB sanal boot ac, format at ve otomatik birlestir)" -ForegroundColor Green
 Write-Host "4 - Create Bootable USB (Rufus/Ventoy) (Indirilen ISO'yu USB bellege yazdir)" -ForegroundColor Yellow
@@ -53,7 +87,7 @@ if ($sec -notin @("1","2","3","4")) { Read-Host "Invalid / Gecersiz secim! Enter
 
 if ($sec -eq "1") {
     $indirilen = Resmi-Iso-Indir "C:\WindowsISO"
-    if ($indirilen) { Write-Host "ISO HAZIR: $indirilen" -ForegroundColor Green }
+    if ($indirilen) { Write-Host "COMPLETED / ISO HAZIR: $indirilen" -ForegroundColor Green }
 }
 # --- 1. PARCANIN SONU ---
 if ($sec -eq "2") {
@@ -71,7 +105,7 @@ if ($sec -eq "2") {
             Write-Host "Bulunan ISO dosyalari:" -ForegroundColor Green
             $mevcut | Format-Table Name, @{N="GB";E={[math]::Round($_.Length/1GB,2)}} -AutoSize
         }
-        $isoYol = (Read-Host "ISO Full Path / ISO tam dosya yolu (orn: C:\WindowsISO\Windows.iso)").Trim('"')
+        $isoYol = (Read-Host "ISO Full Path / ISO tam dosya yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"')
     }
 
     if ($isoYol -and (Test-Path $isoYol)) {
