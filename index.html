@@ -11,8 +11,8 @@ function Yesil-Cubuk {
 function Resmi-Iso-Indir {
     param([string]$HedefKlasor)
     Write-Host "`n--- WINDOWS VERSION / SURUM SECIMI ---" -ForegroundColor Cyan
-    Write-Host "1 - Windows 11 (En Guncel Surum)" -ForegroundColor Yellow
-    Write-Host "2 - Windows 10 (22H2 Final Surum)" -ForegroundColor Yellow
+    Write-Host "1 - Windows 11 (En Guncel Resmi Surum)" -ForegroundColor Yellow
+    Write-Host "2 - Windows 10 (22H2 Resmi Surum)" -ForegroundColor Yellow
     $surumSec = Read-Host "Version / Surum Secin (1 veya 2)"
     if ($surumSec -notin @("1","2")) { return $null }
 
@@ -22,60 +22,50 @@ function Resmi-Iso-Indir {
     Write-Host "3 - Deutsch (de-DE)" -ForegroundColor Yellow
     Write-Host "4 - Francais (fr-FR)" -ForegroundColor Yellow
     $dilSec = Read-Host "Language / Dil Secin (1-4)"
-    $dilKod = "Turkish"
-    if ($dilSec -eq "2") { $dilKod = "English" }
-    elseif ($dilSec -eq "3") { $dilKod = "German" }
-    elseif ($dilSec -eq "4") { $dilKod = "French" }
+    $dilKod = "tr-TR"
+    if ($dilSec -eq "2") { $dilKod = "en-US" }
+    elseif ($dilSec -eq "3") { $dilKod = "de-DE" }
+    elseif ($dilSec -eq "4") { $dilKod = "fr-FR" }
 
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
     $dosyaAdi = if ($surumSec -eq "1") { "Win11_${dilKod}_x64.iso" } else { "Win10_${dilKod}_x64.iso" }
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
+    if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
 
-    $fidoYol = "$env:TEMP\Fido.ps1"
-    $fidoUrl = "https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1"
-    $isoUrl = $null
+    $mctUrl = if ($surumSec -eq "1") { "https://microsoft.com" } else { "https://microsoft.com" }
+    $mctExe = "$env:TEMP\MCT_Auto.exe"
+    Write-Host "`n[1/2] Microsoft resmi motoru indiriliyor / Downloading official MS engine..." -ForegroundColor Cyan
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -ErrorAction Stop
-        $winAd = if ($surumSec -eq "1") { "Windows 11" } else { "Windows 10" }
-        Write-Host "`nMicrosoft resmi sunucusundan $winAd ($dilKod) baglantisi aliniyor..." -ForegroundColor Cyan
-        $isoUrl = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $winAd -Rel "Latest" -Ed $winAd -Lang $dilKod -Arch x64 -GetUrl) -join ""
-        Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
-    } catch {}
-
-    if ($isoUrl -and $isoUrl -match "https://[^\s]+") {
-        $isoUrl = $matches[0]
-        Write-Host "Indiriliyor / Downloading: $isoTamYol" -ForegroundColor Yellow
-        $dlProc = Start-Process "curl.exe" -ArgumentList "-L -C - --retry 5 `"$isoUrl`" -o `"$isoTamYol`" --silent" -PassThru
-        while (-not $dlProc.HasExited) {
-            $b = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } else { 0 }
-            $gb = [math]::Round($b / 1GB, 2)
-            $yuzde = [math]::Min(99, [math]::Round(($b / 7500000000) * 100))
-            Yesil-Cubuk "[ISO] Indiriliyor ($gb GB)" $yuzde
-            Start-Sleep -Milliseconds 1000
-        }
-        Yesil-Cubuk "[ISO] Tamamlandi" 100
-        Write-Host ""
-        if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4500000000) {
-            return $isoTamYol
-        }
+        Invoke-WebRequest -Uri $mctUrl -OutFile $mctExe -UseBasicParsing -ErrorAction Stop
+    } catch {
+        Write-Host "ERROR: Microsoft sunucusuna baglanilamadi!" -ForegroundColor Red
+        return $null
     }
 
-    Write-Host "`nOtomatik baglanti engellendi; resmi Microsoft sayfasi tarayicida aciliyor..." -ForegroundColor Yellow
-    $baslangic = Get-Date
-    $msSayfa = if ($surumSec -eq "1") { "https://microsoft.com" } else { "https://microsoft.com" }
-    Start-Process $msSayfa
-    Write-Host "Tarayicidan YENI ISO indirmeyi baslatin. Indirme bittiginde otomatik algilanacak (Iptal: Ctrl+C)..." -ForegroundColor Cyan
-    $dlKlasor = Join-Path $env:USERPROFILE "Downloads"
-    while ($true) {
-        Start-Sleep -Seconds 3
-        $bulunan = Get-ChildItem -Path $dlKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4500000000 -and $_.LastWriteTime -gt $baslangic } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($bulunan) {
-            Start-Sleep -Seconds 2
-            Write-Host "Yeni ISO bulundu / Detected: $($bulunan.FullName)" -ForegroundColor Green
-            return $bulunan.FullName
-        }
+    Write-Host "[2/2] Tarayicisiz arka planda $dosyaAdi olusturuluyor (Internet hiziniza gore 5-15 dk surer)..." -ForegroundColor Yellow
+    $arg = "/Eula Accept /Retail /MediaArch x64 /MediaLangCode $dilKod /MediaEdition Professional /Action CreateMedia /MediaPayloadPath `"$isoTamYol`""
+    $proc = Start-Process -FilePath $mctExe -ArgumentList $arg -PassThru
+    $sayac = 0
+    while (-not $proc.HasExited) {
+        $sayac++
+        $esd = Get-ChildItem -Path "C:\`$Windows.~WS" -Recurse -Filter "*.esd" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } elseif ($esd) { $esd.Length } else { 0 }
+        $gb = [math]::Round($boyut / 1GB, 2)
+        $yuzde = if ($boyut -gt 0) { [math]::Min(98, [math]::Round(($boyut / 5500000000) * 100)) } else { [math]::Min(15, [math]::Floor($sayac / 3)) }
+        Yesil-Cubuk "[ISO] Otomatik Indiriliyor ($gb GB)" $yuzde
+        Start-Sleep -Seconds 2
     }
+    Yesil-Cubuk "[ISO] Tamamlandi" 100
+    Write-Host ""
+    Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
+    Remove-Item "C:\`$Windows.~WS" -Recurse -Force -ErrorAction SilentlyContinue
+
+    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4000000000) {
+        return $isoTamYol
+    }
+    Write-Host "ERROR: ISO olusturulamadi! Disk alaninizi (en az 15 GB) kontrol edin." -ForegroundColor Red
+    return $null
 }
 
 Write-Host "=== WINDOWS ISO, UPGRADE & USB-LESS CLEAN FORMAT / ISO, YUKSELTME & USB'SIZ FORMAT ===" -ForegroundColor Cyan
@@ -109,7 +99,7 @@ if ($sec -eq "2") {
             Write-Host "Bulunan ISO dosyalari:" -ForegroundColor Green
             $mevcut | Format-Table Name, @{N="GB";E={[math]::Round($_.Length/1GB,2)}} -AutoSize
         }
-        $isoYol = (Read-Host "ISO Full Path / ISO tam dosya yolu (orn: C:\WindowsISO\Win11_Turkish_x64.iso)").Trim('"')
+        $isoYol = (Read-Host "ISO Full Path / ISO tam dosya yolu (orn: C:\WindowsISO\Win11_tr-TR_x64.iso)").Trim('"')
     }
 
     if ($isoYol -and (Test-Path $isoYol)) {
@@ -147,7 +137,7 @@ if ($sec -eq "3") {
     $fSec = Read-Host "Select / Secin (1 veya 2)"
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu").Trim('"') }
 
-    if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4500000000) {
+    if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4000000000) {
         $onay = Read-Host "10GB boot partition will be created & PC will reboot! Type EVET / 10GB sanal boot acilip PC yeniden baslayacak! EVET yazin"
         if ($onay -in @("YES","EVET","yes","evet")) {
             $dpShrink = "select volume C`nshrink desired=10240 minimum=9500`ncreate partition primary`nformat quick fs=ntfs label=`"WinSetup`"`nassign letter=Z`nexit"
@@ -181,7 +171,7 @@ if ($sec -eq "3") {
             Start-Sleep -Seconds 5; Restart-Computer -Force
         }
     } else {
-        Write-Host "ERROR: Valid ISO (>4.5GB) not found! / HATA: Gecerli ISO bulunamadi veya indirme yarim kaldi!" -ForegroundColor Red
+        Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi veya indirme yarim kaldi!" -ForegroundColor Red
     }
 }
 # --- 2B SONU ---
