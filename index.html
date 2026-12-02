@@ -84,11 +84,12 @@ function Resmi-Iso-Indir {
                 }
             } elseif ($adim -eq 2) {
                 $kKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "#32770")
-                $kaydetPencere = $pencere.FindFirst([System.Windows.Automation.TreeScope]::Children, $kKosul)
+                $kaydetPencere = $pencere.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $kKosul)
                 if (-not $kaydetPencere) { $kaydetPencere = $masaustu.FindFirst([System.Windows.Automation.TreeScope]::Children, $kKosul) }
                 if ($kaydetPencere) {
-                    $eKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-                    $kutu = $kaydetPencere.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $eKosul)
+                    $null = UI-Tikla $kaydetPencere @("Tamam", "OK")
+                    $idKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, "1001")
+                    $kutu = $kaydetPencere.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $idKosul)
                     if ($kutu) {
                         $valPat = $kutu.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                         $valPat.SetValue($isoTamYol)
