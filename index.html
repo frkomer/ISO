@@ -1,4 +1,3 @@
-
 function Yesil-Cubuk {
     param([string]$Etiket, [int]$Yuzde)
     if ($Yuzde -gt 100) { $Yuzde = 100 }
@@ -12,7 +11,7 @@ function Yesil-Cubuk {
 function Resmi-Iso-Indir {
     param([string]$HedefKlasor)
     Write-Host "`n--- WINDOWS VERSION / SURUM SECIMI ---" -ForegroundColor Cyan
-    Write-Host "1 - Windows 11 (En Guncel Surum - 26H2 / 25H2)" -ForegroundColor Yellow
+    Write-Host "1 - Windows 11 (En Guncel Surum)" -ForegroundColor Yellow
     Write-Host "2 - Windows 10 (22H2 Final Surum)" -ForegroundColor Yellow
     $surumSec = Read-Host "Version / Surum Secin (1 veya 2)"
     if ($surumSec -notin @("1","2")) { return $null }
@@ -28,46 +27,53 @@ function Resmi-Iso-Indir {
     elseif ($dilSec -eq "3") { $dilKod = "German" }
     elseif ($dilSec -eq "4") { $dilKod = "French" }
 
-    $fidoYol = "$env:TEMP\Fido.ps1"
-    $fidoUrl = "https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1"
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -ErrorAction Stop
-    } catch {
-        Write-Host "ERROR: Microsoft sunucusuna baglanilamadi!" -ForegroundColor Red
-        return $null
-    }
-
-    $winAd = if ($surumSec -eq "1") { "Windows 11" } else { "Windows 10" }
-    Write-Host "`nMicrosoft resmi sunucusundan $winAd ($dilKod) baglantisi aliniyor..." -ForegroundColor Cyan
-    $isoUrl = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $winAd -Lang $dilKod -Arch x64 -GetUrl
-    Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
-
-    if (-not $isoUrl -or $isoUrl -notmatch "^https://") {
-        Write-Host "HATA: Resmi indirme linki alinamadi! Internet baglantinizi kontrol edin." -ForegroundColor Red
-        return $null
-    }
-
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
     $dosyaAdi = if ($surumSec -eq "1") { "Win11_${dilKod}_x64.iso" } else { "Win10_${dilKod}_x64.iso" }
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
-    if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
 
-    Write-Host "Indiriliyor / Downloading: $isoTamYol" -ForegroundColor Yellow
-    $dlProc = Start-Process "curl.exe" -ArgumentList "-L `"$isoUrl`" -o `"$isoTamYol`" --silent" -PassThru
-    while (-not $dlProc.HasExited) {
-        $b = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } else { 0 }
-        $gb = [math]::Round($b / 1GB, 2)
-        $yuzde = [math]::Min(99, [math]::Round(($b / 8500000000) * 100))
-        Yesil-Cubuk "[ISO] Indiriliyor ($gb GB)" $yuzde
-        Start-Sleep -Milliseconds 500
+    $fidoYol = "$env:TEMP\Fido.ps1"
+    $fidoUrl = "https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1"
+    $isoUrl = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -ErrorAction Stop
+        $winAd = if ($surumSec -eq "1") { "Windows 11" } else { "Windows 10" }
+        Write-Host "`nMicrosoft resmi sunucusundan $winAd ($dilKod) baglantisi aliniyor..." -ForegroundColor Cyan
+        $isoUrl = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $winAd -Rel "Latest" -Ed $winAd -Lang $dilKod -Arch x64 -GetUrl) -join ""
+        Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
+    } catch {}
+
+    if ($isoUrl -and $isoUrl -match "https://[^\s]+") {
+        $isoUrl = $matches[0]
+        Write-Host "Indiriliyor / Downloading: $isoTamYol" -ForegroundColor Yellow
+        $dlProc = Start-Process "curl.exe" -ArgumentList "-L -C - --retry 5 `"$isoUrl`" -o `"$isoTamYol`" --silent" -PassThru
+        while (-not $dlProc.HasExited) {
+            $b = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } else { 0 }
+            $gb = [math]::Round($b / 1GB, 2)
+            $yuzde = [math]::Min(99, [math]::Round(($b / 7500000000) * 100))
+            Yesil-Cubuk "[ISO] Indiriliyor ($gb GB)" $yuzde
+            Start-Sleep -Milliseconds 1000
+        }
+        Yesil-Cubuk "[ISO] Tamamlandi" 100
+        Write-Host ""
+        if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4500000000) {
+            return $isoTamYol
+        }
     }
-    Yesil-Cubuk "[ISO] Indirme Tamamlandi" 100
-    Write-Host ""
-    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
-        return $isoTamYol
+
+    Write-Host "`nOtomatik baglanti engellendi; resmi Microsoft sayfasi tarayicida aciliyor..." -ForegroundColor Yellow
+    $msSayfa = if ($surumSec -eq "1") { "https://microsoft.com" } else { "https://microsoft.com" }
+    Start-Process $msSayfa
+    Write-Host "Tarayicidan ISO indirmeyi baslatin. Dosya 'Indirilenler' klasorune indiginde otomatik algilanacak (Iptal: Ctrl+C)..." -ForegroundColor Cyan
+    $dlKlasor = Join-Path $env:USERPROFILE "Downloads"
+    while ($true) {
+        Start-Sleep -Seconds 3
+        $bulunan = Get-ChildItem -Path $dlKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4500000000 } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($bulunan) {
+            Write-Host "ISO bulundu / Detected: $($bulunan.FullName)" -ForegroundColor Green
+            return $bulunan.FullName
+        }
     }
-    return $null
 }
 
 Write-Host "=== WINDOWS ISO, UPGRADE & USB-LESS CLEAN FORMAT / ISO, YUKSELTME & USB'SIZ FORMAT ===" -ForegroundColor Cyan
@@ -139,7 +145,7 @@ if ($sec -eq "3") {
     $fSec = Read-Host "Select / Secin (1 veya 2)"
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu").Trim('"') }
 
-    if ($isoYol -and (Test-Path $isoYol)) {
+    if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4500000000) {
         $onay = Read-Host "10GB boot partition will be created & PC will reboot! Type EVET / 10GB sanal boot acilip PC yeniden baslayacak! EVET yazin"
         if ($onay -in @("YES","EVET","yes","evet")) {
             $dpShrink = "select volume C`nshrink desired=10240 minimum=9500`ncreate partition primary`nformat quick fs=ntfs label=`"WinSetup`"`nassign letter=Z`nexit"
@@ -172,6 +178,8 @@ if ($sec -eq "3") {
             Write-Host "Rebooting into Windows Setup in 5s... / 5 saniye icinde format ekranina geciliyor..." -ForegroundColor Green
             Start-Sleep -Seconds 5; Restart-Computer -Force
         }
+    } else {
+        Write-Host "ERROR: Valid ISO (>4.5GB) not found! / HATA: Gecerli ISO bulunamadi veya indirme yarim kaldi!" -ForegroundColor Red
     }
 }
 # --- 2B SONU ---
