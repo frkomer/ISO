@@ -123,10 +123,10 @@ function Resmi-Iso-Indir {
     return $null
 }
 
-Write-Host "=== WINDOWS ISO, UPGRADE & USB-LESS CLEAN FORMAT / ISO, YUKSELTME & USB'SIZ FORMAT ===" -ForegroundColor Cyan
+Write-Host "=== WINDOWS ISO, UPGRADE & ZERO-TOUCH CLEAN FORMAT / ISO, YUKSELTME & TAM OTOMATIK FORMAT ===" -ForegroundColor Cyan
 Write-Host "1 - Download Official Windows ISO      (Otomatik Windows 10/11 ISO indir)" -ForegroundColor Yellow
 Write-Host "2 - In-Place Upgrade / Repair Windows  (USB'siz dosya/program silmeden Windows yukselt/onar)" -ForegroundColor Yellow
-Write-Host "3 - USB-Less Clean Format (10GB Boot)  (USB'siz 10GB sanal boot ac, format at ve otomatik birlestir)" -ForegroundColor Green
+Write-Host "3 - Zero-Touch Clean Format (10GB Boot)(USB'siz el degmeden tam otomatik format at)" -ForegroundColor Green
 Write-Host "4 - Create Bootable USB (Rufus/Ventoy) (Indirilen ISO'yu USB bellege yazdir)" -ForegroundColor Yellow
 Write-Host "0 - Return to Main Menu                (Ana Menuye Don)" -ForegroundColor Magenta
 
@@ -176,24 +176,27 @@ if ($sec -eq "2") {
 }
 # --- 2A SONU ---
 if ($sec -eq "3") {
-    Write-Host "`n--- USB-LESS CLEAN FORMAT (10GB VIRTUAL BOOT) / USB'SIZ GERCEK FORMAT ---" -ForegroundColor Cyan
+    Write-Host "`n--- USB-LESS ZERO-TOUCH CLEAN FORMAT (10GB BOOT) / %100 TAM OTOMATIK FORMAT ---" -ForegroundColor Cyan
     $bl = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
     if ($bl -and $bl.ProtectionStatus -eq "On") {
         Write-Host "WARNING: BitLocker is ON on C:! Disable BitLocker first / UYARI: C: diskinde BitLocker acik, once kapatin!" -ForegroundColor Red
         Read-Host "Press Enter"; return
     }
+    $cPart = Get-Partition -DriveLetter C
+    $cDiskNo = $cPart.DiskNumber
+    $cPartNo = $cPart.PartitionNumber
     $cBos = (Get-PSDrive -Name "C").Free / 1GB
     if ($cBos -lt 22) {
         Write-Host "ERROR: Need at least 22 GB free on C:! / HATA: C: diskinde en az 22 GB bos alan olmali!" -ForegroundColor Red
         Read-Host "Press Enter"; return
     }
-    Write-Host "1 - Download Official ISO & Start Format (Resmi ISO indir ve formati baslat)" -ForegroundColor Yellow
-    Write-Host "2 - Use Existing ISO File                (Bilgisayardaki mevcut ISO dosyasini kullan)" -ForegroundColor Yellow
+    Write-Host "1 - Download Official ISO & Auto-Format (Resmi ISO indir ve el degmeden format at)" -ForegroundColor Yellow
+    Write-Host "2 - Use Existing ISO & Auto-Format     (Mevcut ISO ile el degmeden format at)" -ForegroundColor Yellow
     $fSec = Read-Host "Select / Secin (1 veya 2)"
-    $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu").Trim('"') }
+    $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"') }
 
     if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4000000000) {
-        $onay = Read-Host "10GB boot partition will be created & PC will reboot! Type EVET / 10GB sanal boot acilip PC yeniden baslayacak! EVET yazin"
+        $onay = Read-Host "Zero-Touch Format will wipe C: & reboot! Type EVET / C: otomatik bicimlenip format baslayacak! EVET yazin"
         if ($onay -in @("YES","EVET","yes","evet")) {
             $dpShrink = "select volume C`nshrink desired=10240 minimum=9500`ncreate partition primary`nformat quick fs=ntfs label=`"WinSetup`"`nassign letter=Z`nexit"
             $dpFile = "$env:TEMP\dp_z.txt"; $dpShrink | Out-File $dpFile -Encoding ASCII; diskpart /s $dpFile | Out-Null; Remove-Item $dpFile -Force
@@ -203,12 +206,86 @@ if ($sec -eq "3") {
             robocopy ($harf + ":\") "Z:\" /E /NFL /NDL /NJH /NJS | Out-Null
             Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
 
+            $xml = @"
+<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <SetupUILanguage><UILanguage>tr-TR</UILanguage></SetupUILanguage>
+      <InputLocale>041f:0000041f</InputLocale>
+      <SystemLocale>tr-TR</SystemLocale>
+      <UILanguage>tr-TR</UILanguage>
+      <UserLocale>tr-TR</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://microsoft.com">
+          <Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://microsoft.com">
+          <Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://microsoft.com">
+          <Order>3</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+      <DiskConfiguration>
+        <Disk wcm:action="add" xmlns:wcm="http://microsoft.com">
+          <DiskID>$cDiskNo</DiskID>
+          <WillWipeDisk>false</WillWipeDisk>
+          <ModifyPartitions>
+            <ModifyPartition wcm:action="add">
+              <Order>1</Order>
+              <PartitionID>$cPartNo</PartitionID>
+              <Format>NTFS</Format>
+              <Label>Windows</Label>
+            </ModifyPartition>
+          </ModifyPartitions>
+        </Disk>
+      </DiskConfiguration>
+      <ImageInstall>
+        <OSImage>
+          <InstallTo><DiskID>$cDiskNo</DiskID><PartitionID>$cPartNo</PartitionID></InstallTo>
+          <WillShowUI>Never</WillShowUI>
+        </OSImage>
+      </ImageInstall>
+      <UserData>
+        <AcceptEula>true</AcceptEula>
+        <ProductKey><WillShowUI>Never</WillShowUI></ProductKey>
+      </UserData>
+    </component>
+  </settings>
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <InputLocale>041f:0000041f</InputLocale><SystemLocale>tr-TR</SystemLocale><UILanguage>tr-TR</UILanguage><UserLocale>tr-TR</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <ProtectYourPC>3</ProtectYourPC>
+      </OOBE>
+      <UserAccounts>
+        <LocalAccounts>
+          <LocalAccount wcm:action="add" xmlns:wcm="http://microsoft.com">
+            <Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password>
+          </LocalAccount>
+        </LocalAccounts>
+      </UserAccounts>
+      <AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon>
+      <TimeZone>Turkey Standard Time</TimeZone>
+    </component>
+  </settings>
+</unattend>
+"@
+            $xml | Out-File "Z:\autounattend.xml" -Encoding UTF8
+
             $oemDir = "Z:\Sources\`$OEM\`$\$\Setup\Scripts"
             New-Item -ItemType Directory -Force -Path $oemDir | Out-Null
             $cleanBat = "@echo off`r`npowershell -NoProfile -Command `"Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:`$false; `$m = (Get-PartitionSupportedSize -DriveLetter C).SizeMax; Resize-Partition -DriveLetter C -Size `$m`"`r`ndel `"%~f0`""
             $cleanBat | Out-File "$oemDir\SetupComplete.cmd" -Encoding ASCII
 
-            $isUefi = (Get-Disk -Number (Get-Partition -DriveLetter C).DiskNumber).PartitionStyle -eq "GPT"
+            $isUefi = (Get-Disk -Number $cDiskNo).PartitionStyle -eq "GPT"
             if ($isUefi) { bcdboot Z:\Windows /s S: /f UEFI 2>$null }
             bcdedit /create "{ramdiskoptions}" /d "Windows Setup" | Out-Null
             bcdedit /set "{ramdiskoptions}" ramdisksdidevice partition=Z: | Out-Null
@@ -222,7 +299,7 @@ if ($sec -eq "3") {
             bcdedit /set $guid detecthal yes | Out-Null
             bcdedit /set $guid winpe yes | Out-Null
             bcdedit /bootsequence $guid | Out-Null
-            Write-Host "Rebooting into Windows Setup in 5s... / 5 saniye icinde format ekranina geciliyor..." -ForegroundColor Green
+            Write-Host "Rebooting into Zero-Touch Windows Setup in 5s... / 5 saniye icinde el degmeden format basliyor..." -ForegroundColor Green
             Start-Sleep -Seconds 5; Restart-Computer -Force
         }
     } else {
