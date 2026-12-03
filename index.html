@@ -123,16 +123,19 @@ function Resmi-Iso-Indir {
     return $null
 }
 
-Write-Host "=== WINDOWS ISO, UPGRADE & ZERO-TOUCH CLEAN FORMAT / ISO, YUKSELTME & TAM OTOMATIK FORMAT ===" -ForegroundColor Cyan
-Write-Host "1 - Download Official Windows ISO      (Otomatik Windows 10/11 ISO indir)" -ForegroundColor Yellow
-Write-Host "2 - In-Place Upgrade / Repair Windows  (USB'siz dosya/program silmeden Windows yukselt/onar)" -ForegroundColor Yellow
-Write-Host "3 - Zero-Touch Clean Format (10GB Boot)(USB'siz el degmeden tam otomatik format at)" -ForegroundColor Green
-Write-Host "4 - Create Bootable USB (Rufus/Ventoy) (Indirilen ISO'yu USB bellege yazdir)" -ForegroundColor Yellow
+Write-Host "=== WINDOWS ISO, UPGRADE & CLEAN FORMAT / ISO, YUKSELTME & TEMIZ FORMAT ===" -ForegroundColor Cyan
+Write-Host "1 - Download Official Windows ISO      (Resmi Windows 10/11 ISO indir)" -ForegroundColor Yellow
+Write-Host "2 - In-Place Upgrade / Repair Windows  (USB'siz dosya silmeden yukselt/onar)" -ForegroundColor Yellow
+Write-Host "3 - USB-Less Clean Format (10GB Boot)  (USB'siz tam otomatik temiz format)" -ForegroundColor Green
+Write-Host "4 - Create Bootable USB (Rufus/Ventoy) (Indirilen ISO'yu USB bellege yaz)" -ForegroundColor Yellow
+Write-Host "5 - Mount / Unmount ISO Image          (ISO dosyasini sanal surucu olarak ac/kapat)" -ForegroundColor Yellow
+Write-Host "6 - Install Offline .NET 3.5 from ISO  (ISO uzerinden internetsiz .NET 3.5 kur)" -ForegroundColor Yellow
+Write-Host "7 - Backup / Restore System Drivers    (Format oncesi/sonrasi surucu yedekle/yukle)" -ForegroundColor Yellow
 Write-Host "0 - Return to Main Menu                (Ana Menuye Don)" -ForegroundColor Magenta
 
-$sec = Read-Host "`nSelect Option / Islem Secin (0-4)"
+$sec = Read-Host "`nSelect Option / Islem Secin (0-7)"
 if ($sec -eq "0") { return }
-if ($sec -notin @("1","2","3","4")) { Read-Host "Invalid / Gecersiz secim! Enter"; return }
+if ($sec -notin @("1","2","3","4","5","6","7")) { Read-Host "Invalid / Gecersiz secim! Enter"; return }
 
 if ($sec -eq "1") {
     $indirilen = Resmi-Iso-Indir "C:\WindowsISO"
@@ -176,7 +179,7 @@ if ($sec -eq "2") {
 }
 # --- 2A SONU ---
 if ($sec -eq "3") {
-    Write-Host "`n--- USB-LESS ZERO-TOUCH CLEAN FORMAT (10GB BOOT) / %100 TAM OTOMATIK FORMAT ---" -ForegroundColor Cyan
+    Write-Host "`n--- USB-LESS CLEAN FORMAT (10GB BOOT) / USB'SIZ TEMIZ FORMAT ---" -ForegroundColor Cyan
     $bl = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
     if ($bl -and $bl.ProtectionStatus -eq "On") {
         Write-Host "WARNING: BitLocker is ON on C:! Disable BitLocker first / UYARI: C: diskinde BitLocker acik, once kapatin!" -ForegroundColor Red
@@ -190,23 +193,30 @@ if ($sec -eq "3") {
         Write-Host "ERROR: Need at least 22 GB free on C:! / HATA: C: diskinde en az 22 GB bos alan olmali!" -ForegroundColor Red
         Read-Host "Press Enter"; return
     }
-    Write-Host "1 - Download Official ISO & Auto-Format (Resmi ISO indir ve el degmeden format at)" -ForegroundColor Yellow
-    Write-Host "2 - Use Existing ISO & Auto-Format     (Mevcut ISO ile el degmeden format at)" -ForegroundColor Yellow
+    Write-Host "1 - Download ISO & Start Clean Format  (Resmi ISO indir ve formati baslat)" -ForegroundColor Yellow
+    Write-Host "2 - Use Existing ISO & Start Format    (Bilgisayardaki mevcut ISO ile baslat)" -ForegroundColor Yellow
     $fSec = Read-Host "Select / Secin (1 veya 2)"
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"') }
 
     if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4000000000) {
-        $onay = Read-Host "Zero-Touch Format will wipe C: & reboot! Type EVET / C: otomatik bicimlenip format baslayacak! EVET yazin"
-        if ($onay -in @("YES","EVET","yes","evet")) {
-            $dpShrink = "select volume C`nshrink desired=10240 minimum=9500`ncreate partition primary`nformat quick fs=ntfs label=`"WinSetup`"`nassign letter=Z`nexit"
-            $dpFile = "$env:TEMP\dp_z.txt"; $dpShrink | Out-File $dpFile -Encoding ASCII; diskpart /s $dpFile | Out-Null; Remove-Item $dpFile -Force
-            $mount = Mount-DiskImage -ImagePath $isoYol -PassThru; Start-Sleep -Seconds 2
-            $harf = ($mount | Get-Volume).DriveLetter
-            Write-Host "Copying Windows Setup files to 10GB partition / Kurulum dosyalari kopyalaniyor..." -ForegroundColor Yellow
-            robocopy ($harf + ":\") "Z:\" /E /NFL /NDL /NJH /NJS | Out-Null
-            Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
+        Write-Host "[1/4] 10GB Sanal Boot bolumu (Z:) olusturuluyor..." -ForegroundColor Cyan
+        $dpShrink = "select volume C`nshrink desired=10240 minimum=9500`ncreate partition primary`nformat quick fs=ntfs label=`"WinSetup`"`nassign letter=Z`nexit"
+        $dpFile = "$env:TEMP\dp_z.txt"; $dpShrink | Out-File $dpFile -Encoding ASCII; diskpart /s $dpFile | Out-Null; Remove-Item $dpFile -Force
 
-            $xml = @"
+        Write-Host "[2/4] Mevcut sistem suruculeri yedekleniyor (Wi-Fi, Ses, Chipset, Ekran Karti)..." -ForegroundColor Yellow
+        New-Item -ItemType Directory -Force -Path "Z:\DriverYedek" | Out-Null
+        Export-WindowsDriver -Online -Destination "Z:\DriverYedek" -ErrorAction SilentlyContinue | Out-Null
+
+        Write-Host "[3/4] Windows kurulum dosyalari kopyalaniyor..." -ForegroundColor Yellow
+        $mount = Mount-DiskImage -ImagePath $isoYol -PassThru; Start-Sleep -Seconds 2
+        $harf = ($mount | Get-Volume).DriveLetter
+        robocopy ($harf + ":\") "Z:\" /E /NFL /NDL /NJH /NJS | Out-Null
+        Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
+
+        $eiCfg = "[Channel]`r`nRetail`r`n[VL]`r`n0"
+        $eiCfg | Out-File "Z:\Sources\ei.cfg" -Encoding ASCII
+
+        $xml = @"
 <?xml version="1.0" encoding="utf-8"?>
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
@@ -251,7 +261,6 @@ if ($sec -eq "3") {
       </ImageInstall>
       <UserData>
         <AcceptEula>true</AcceptEula>
-        <ProductKey><WillShowUI>Never</WillShowUI></ProductKey>
       </UserData>
     </component>
   </settings>
@@ -278,30 +287,29 @@ if ($sec -eq "3") {
   </settings>
 </unattend>
 "@
-            $xml | Out-File "Z:\autounattend.xml" -Encoding UTF8
+        $xml | Out-File "Z:\autounattend.xml" -Encoding UTF8
 
-            $oemDir = "Z:\Sources\`$OEM\`$\$\Setup\Scripts"
-            New-Item -ItemType Directory -Force -Path $oemDir | Out-Null
-            $cleanBat = "@echo off`r`npowershell -NoProfile -Command `"Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:`$false; `$m = (Get-PartitionSupportedSize -DriveLetter C).SizeMax; Resize-Partition -DriveLetter C -Size `$m`"`r`ndel `"%~f0`""
-            $cleanBat | Out-File "$oemDir\SetupComplete.cmd" -Encoding ASCII
+        $oemDir = "Z:\Sources\`$OEM\`$\$\Setup\Scripts"
+        New-Item -ItemType Directory -Force -Path $oemDir | Out-Null
+        $cleanBat = "@echo off`r`npowershell -NoProfile -Command `"if (Test-Path 'Z:\DriverYedek') { pnputil /add-driver 'Z:\DriverYedek\*.inf' /subdirs /install | Out-Null }; Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:`$false; `$m = (Get-PartitionSupportedSize -DriveLetter C).SizeMax; Resize-Partition -DriveLetter C -Size `$m`"`r`ndel `"%~f0`""
+        $cleanBat | Out-File "$oemDir\SetupComplete.cmd" -Encoding ASCII
 
-            $isUefi = (Get-Disk -Number $cDiskNo).PartitionStyle -eq "GPT"
-            if ($isUefi) { bcdboot Z:\Windows /s S: /f UEFI 2>$null }
-            bcdedit /create "{ramdiskoptions}" /d "Windows Setup" | Out-Null
-            bcdedit /set "{ramdiskoptions}" ramdisksdidevice partition=Z: | Out-Null
-            bcdedit /set "{ramdiskoptions}" ramdisksdipath \boot\boot.sdi | Out-Null
-            $guidOut = bcdedit /create /d "USB-Less Windows Setup" /application osloader
-            $guid = [regex]::Match($guidOut, "\{[a-fA-F0-9\-]+\}").Value
-            bcdedit /set $guid device "ramdisk=[Z:]\sources\boot.wim,{ramdiskoptions}" | Out-Null
-            bcdedit /set $guid path \windows\system32\winload.efi | Out-Null
-            bcdedit /set $guid osdevice "ramdisk=[Z:]\sources\boot.wim,{ramdiskoptions}" | Out-Null
-            bcdedit /set $guid systemroot \windows | Out-Null
-            bcdedit /set $guid detecthal yes | Out-Null
-            bcdedit /set $guid winpe yes | Out-Null
-            bcdedit /bootsequence $guid | Out-Null
-            Write-Host "Rebooting into Zero-Touch Windows Setup in 5s... / 5 saniye icinde el degmeden format basliyor..." -ForegroundColor Green
-            Start-Sleep -Seconds 5; Restart-Computer -Force
-        }
+        Write-Host "[4/4] Boot kaydi hazirlaniyor, 5 saniye icinde el degmeden format basliyor..." -ForegroundColor Green
+        $isUefi = (Get-Disk -Number $cDiskNo).PartitionStyle -eq "GPT"
+        if ($isUefi) { bcdboot Z:\Windows /s S: /f UEFI 2>$null }
+        bcdedit /create "{ramdiskoptions}" /d "Windows Setup" | Out-Null
+        bcdedit /set "{ramdiskoptions}" ramdisksdidevice partition=Z: | Out-Null
+        bcdedit /set "{ramdiskoptions}" ramdisksdipath \boot\boot.sdi | Out-Null
+        $guidOut = bcdedit /create /d "USB-Less Windows Setup" /application osloader
+        $guid = [regex]::Match($guidOut, "\{[a-fA-F0-9\-]+\}").Value
+        bcdedit /set $guid device "ramdisk=[Z:]\sources\boot.wim,{ramdiskoptions}" | Out-Null
+        bcdedit /set $guid path \windows\system32\winload.efi | Out-Null
+        bcdedit /set $guid osdevice "ramdisk=[Z:]\sources\boot.wim,{ramdiskoptions}" | Out-Null
+        bcdedit /set $guid systemroot \windows | Out-Null
+        bcdedit /set $guid detecthal yes | Out-Null
+        bcdedit /set $guid winpe yes | Out-Null
+        bcdedit /bootsequence $guid | Out-Null
+        Start-Sleep -Seconds 5; Restart-Computer -Force
     } else {
         Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi veya indirme yarim kaldi!" -ForegroundColor Red
     }
@@ -335,6 +343,59 @@ if ($sec -eq "4") {
             Write-Host "ERROR: Ventoy could not launch! / HATA: Ventoy baslatilamadi!" -ForegroundColor Red
         }
     }
+}
+
+if ($sec -eq "5") {
+    Write-Host "`n--- MOUNT / UNMOUNT ISO IMAGE / ISO SANAL SURUCU ---" -ForegroundColor Cyan
+    Write-Host "1 - Mount ISO Image   (ISO dosyasini sanal DVD surucusu olarak bagla)" -ForegroundColor Yellow
+    Write-Host "2 - Unmount ISO Image (Bagli sanal ISO surucusunu cikar)" -ForegroundColor Yellow
+    $mSec = Read-Host "Select / Secin (1 veya 2)"
+    $isoYol = (Read-Host "ISO Path / ISO tam yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"')
+    if ($isoYol -and (Test-Path $isoYol)) {
+        if ($mSec -eq "1") {
+            $m = Mount-DiskImage -ImagePath $isoYol -PassThru; Start-Sleep -Seconds 1
+            $harf = ($m | Get-Volume).DriveLetter
+            Write-Host "COMPLETED / ISO baglandi: ${harf}:\" -ForegroundColor Green
+            Start-Process "${harf}:\"
+        } else {
+            Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
+            Write-Host "COMPLETED / Sanal ISO surucusu cikarildi!" -ForegroundColor Green
+        }
+    } else { Write-Host "ERROR: ISO not found! / HATA: ISO bulunamadi!" -ForegroundColor Red }
+}
+
+if ($sec -eq "6") {
+    Write-Host "`n--- OFFLINE .NET FRAMEWORK 3.5 INSTALL / INTERNETSIZ .NET 3.5 KURULUMU ---" -ForegroundColor Cyan
+    $isoYol = (Read-Host "Windows ISO Path / Windows ISO yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"')
+    if ($isoYol -and (Test-Path $isoYol)) {
+        $m = Mount-DiskImage -ImagePath $isoYol -PassThru; Start-Sleep -Seconds 2
+        $harf = ($m | Get-Volume).DriveLetter
+        $sxs = "${harf}:\sources\sxs"
+        if (Test-Path $sxs) {
+            Write-Host "Installing .NET 3.5 offline from $sxs... / Kuruluyor..." -ForegroundColor Yellow
+            DISM /Online /Enable-Feature /FeatureName:NetFx3 /All /LimitAccess /Source:$sxs
+            Write-Host "COMPLETED / .NET Framework 3.5 basariyla kuruldu!" -ForegroundColor Green
+        } else { Write-Host "ERROR: sources\sxs folder not found! / HATA: sxs klasoru bulunamadi!" -ForegroundColor Red }
+        Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
+    } else { Write-Host "ERROR: ISO not found! / HATA: ISO bulunamadi!" -ForegroundColor Red }
+}
+
+if ($sec -eq "7") {
+    Write-Host "`n--- BACKUP / RESTORE SYSTEM DRIVERS / SURUCU YEDEKLE & YUKLE ---" -ForegroundColor Cyan
+    Write-Host "1 - Backup All Drivers to Folder  (Mevcut bilgisayarin tum suruculerini yedekle)" -ForegroundColor Yellow
+    Write-Host "2 - Restore Drivers from Folder   (Yedeklenen tum suruculeri tek tikla kur)" -ForegroundColor Yellow
+    $dSec = Read-Host "Select / Secin (1 veya 2)"
+    $dYol = (Read-Host "Folder Path / Klasor yolu (orn: D:\SurucuYedek)").Trim('"')
+    if ($dSec -eq "1" -and $dYol) {
+        New-Item -ItemType Directory -Force -Path $dYol | Out-Null
+        Write-Host "Exporting drivers... / Suruculer yedekleniyor..." -ForegroundColor Yellow
+        Export-WindowsDriver -Online -Destination $dYol | Out-Null
+        Write-Host "COMPLETED / Tum suruculer yedeklendi: $dYol" -ForegroundColor Green
+    } elseif ($dSec -eq "2" -and (Test-Path $dYol)) {
+        Write-Host "Installing drivers... / Suruculer yukleniyor..." -ForegroundColor Yellow
+        pnputil /add-driver "$dYol\*.inf" /subdirs /install
+        Write-Host "COMPLETED / Tum suruculer yuklendi!" -ForegroundColor Green
+    } else { Write-Host "ERROR: Invalid path! / HATA: Gecersiz klasor yolu!" -ForegroundColor Red }
 }
 
 Read-Host "`nPress Enter to return / Ana menuye donmek icin Enter'a basin"
