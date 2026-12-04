@@ -213,8 +213,10 @@ if ($sec -eq "3") {
         robocopy ($harf + ":\") "Z:\" /E /NFL /NDL /NJH /NJS | Out-Null
         Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
 
-        $eiCfg = "[Channel]`r`nRetail`r`n[VL]`r`n0"
-        $eiCfg | Out-File "Z:\Sources\ei.cfg" -Encoding ASCII
+        $wimDosya = if (Test-Path "Z:\sources\install.esd") { "Z:\sources\install.esd" } else { "Z:\sources\install.wim" }
+        $proImg = Get-WindowsImage -ImagePath $wimDosya | Where-Object { $_.ImageName -like "*Pro*" -and $_.ImageName -notlike "*N*" } | Select-Object -First 1
+        $imgIdx = if ($proImg) { $proImg.ImageIndex } else { 1 }
+        $genKey = "VK7JG-NPHTM-C97JM-9MPGT-3V66T"
 
         $xml = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -255,12 +257,22 @@ if ($sec -eq "3") {
       </DiskConfiguration>
       <ImageInstall>
         <OSImage>
+          <InstallFrom>
+            <MetaData wcm:action="add">
+              <Key>/IMAGE/INDEX</Key>
+              <Value>$imgIdx</Value>
+            </MetaData>
+          </InstallFrom>
           <InstallTo><DiskID>$cDiskNo</DiskID><PartitionID>$cPartNo</PartitionID></InstallTo>
           <WillShowUI>Never</WillShowUI>
         </OSImage>
       </ImageInstall>
       <UserData>
         <AcceptEula>true</AcceptEula>
+        <ProductKey>
+          <Key>$genKey</Key>
+          <WillShowUI>Never</WillShowUI>
+        </ProductKey>
       </UserData>
     </component>
   </settings>
