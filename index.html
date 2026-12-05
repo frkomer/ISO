@@ -227,6 +227,11 @@ if ($sec -eq "3") {
 
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO DRIVER & GPU SUITE / FORMAT SONRASI OTOMATIK SURUCU KURULUMU ===" -ForegroundColor Cyan
+New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "Manufacturer" -Value "Prepared by frkomer" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "Model" -Value "Pro System Setup" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "SupportHours" -Value "7/24 Uzaktan Teknik Destek" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "SupportURL" -Value "mailto:developer.educationn@gmail.com" -Force
 Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
 Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax -ErrorAction SilentlyContinue
 Write-Host "[1/3] Internet baglantisi bekleniyor..." -ForegroundColor Yellow
@@ -269,7 +274,6 @@ Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction Silen
         Start-Sleep -Seconds 5; Restart-Computer -Force
     } else { Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi!" -ForegroundColor Red }
 }
-
 
 if ($sec -eq "4") {
     Write-Host "`n--- CREATE BOOTABLE USB (RUFUS / VENTOY) ---" -ForegroundColor Cyan
