@@ -29,7 +29,7 @@ function Resmi-Iso-Indir {
     $fidoUrl2 = ("https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1")
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
-    Write-Host "`n[1/2] Resmi Microsoft ISO baglantisi olusturuluyor (Penceresiz API Motoru)..." -ForegroundColor Cyan
+    Write-Host "`n[1/2] Resmi Microsoft sunucu baglantisi kuruluyor..." -ForegroundColor Cyan
     & curl.exe -L --ssl-no-revoke $fidoUrl1 -o $fidoScript --silent
     if (-not (Test-Path $fidoScript) -or (Get-Item $fidoScript).Length -lt 5000) {
         & curl.exe -L --ssl-no-revoke $fidoUrl2 -o $fidoScript --silent
@@ -49,7 +49,7 @@ function Resmi-Iso-Indir {
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
     if ($isoLink -and $isoLink -like "http*") {
-        Write-Host "[2/2] Resmi Microsoft sunucusundan ISO indiriliyor ($sysDil - Penceresiz Hizli Indirme)..." -ForegroundColor Yellow
+        Write-Host "[2/2] Resmi Microsoft sistem imaji indiriliyor ($sysDil)..." -ForegroundColor Yellow
         $dlProc = Start-Process -FilePath "curl.exe" -ArgumentList @("-L", "--ssl-no-revoke", $isoLink, "-o", $isoTamYol, "--silent") -PassThru
         while (-not $dlProc.HasExited) {
             $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } else { 0 }
