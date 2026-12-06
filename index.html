@@ -193,7 +193,7 @@ if ($sec -eq "2") {
 }
 
 if ($sec -eq "3") {
-    Write-Host "`n--- USB-LESS CLEAN FORMAT (WINPE + DISM) / USB'SIZ KILCIKSIZ FORMAT ---" -ForegroundColor Cyan
+    Write-Host "`n--- USB-LESS CLEAN FORMAT (WINPE + DISM) / USB'SIZ TAM OTOMATIK FORMAT ---" -ForegroundColor Cyan
     $bl = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
     if ($bl -and $bl.ProtectionStatus -eq "On") {
         Write-Host "WARNING: BitLocker is ON on C:! Disable BitLocker first / UYARI: C: diskinde BitLocker acik, once kapatin!" -ForegroundColor Red
@@ -432,7 +432,7 @@ Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction Silen
         $postPs1 | Out-File "Z:\PostKurulum.ps1" -Encoding UTF8
         "@echo off`r`nreg add `"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce`" /v `"PostFormatAuto`" /t REG_SZ /d `"powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1`" /f`r`ndel `"%~f0`"" | Out-File "Z:\SetupComplete.cmd" -Encoding ASCII
 
-        Write-Host "[4/4] WinPE boot kaydi yaziliyor, 5 saniye icinde kilciksiz format basliyor..." -ForegroundColor Green
+        Write-Host "[4/4] WinPE boot kaydi yaziliyor, 5 saniye icinde tam otomatik format basliyor..." -ForegroundColor Green
         $isEfi = (Get-Partition | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" }) -ne $null
         $winLoad = if ($isEfi) { "\windows\system32\winload.efi" } else { "\windows\system32\winload.exe" }
         bcdedit /create "{ramdiskoptions}" /d "Windows PE" | Out-Null; bcdedit /set "{ramdiskoptions}" ramdisksdidevice partition=Z: | Out-Null; bcdedit /set "{ramdiskoptions}" ramdisksdipath \boot\boot.sdi | Out-Null
