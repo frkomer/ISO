@@ -19,7 +19,7 @@ function Resmi-Iso-Indir {
 
     Get-Process -Name "SetupHost","MCT10","MCT11" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
-    $dosyaAdi = if ($surumSec -eq "1") { "Win11_${sysDil}x64.iso" } else { "Win10${sysDil}_x64.iso" }
+    $dosyaAdi = if ($surumSec -eq "1") { "Win11_${sysDil}_x64.iso" } else { "Win10_${sysDil}_x64.iso" }
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
 
@@ -166,25 +166,26 @@ if ($sec -eq "3") {
         Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
         attrib -r -s -h "$setupDir\*.*" /S /D 2>$null
 
-       $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
+        $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
         $mevcutSurum = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
         $wimDosya = if (Test-Path "$setupDir\sources\install.esd") { "$setupDir\sources\install.esd" } else { "$setupDir\sources\install.wim" }
         $tumImajlar = Get-WindowsImage -ImagePath $wimDosya
         $secilenImaj = $null
-        if ($oemKey -and $mevcutSurum -like "CoreSingleLanguage") {
-            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "Single Language" } | Select-Object -First 1
-        } elseif ($oemKey -and ($mevcutSurum -like "Core" -or $mevcutSurum -like "Home")) {
-            $secilenImaj = $tumImajlar | Where-Object { $.ImageName -like "Home" -and $.ImageName -notlike "Single Language" -and $_.ImageName -notlike "N" } | Select-Object -First 1
+        if ($oemKey -and $mevcutSurum -like "*CoreSingleLanguage*") {
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Single Language*" } | Select-Object -First 1
+        } elseif ($oemKey -and ($mevcutSurum -like "*Core*" -or $mevcutSurum -like "*Home*")) {
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Home*" -and $_.ImageName -notlike "*Single Language*" -and $_.ImageName -notlike "*N*" } | Select-Object -First 1
         }
         if (-not $secilenImaj) {
-            $secilenImaj = $tumImajlar | Where-Object { $.ImageName -like "Pro" -and $.ImageName -notlike "N" } | Select-Object -First 1
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Pro*" -and $_.ImageName -notlike "*N*" } | Select-Object -First 1
         }
         if (-not $secilenImaj) { $secilenImaj = $tumImajlar | Select-Object -First 1 }
-        $edAd = if ($secilenImaj.ImageName -like "Single Language") { "CoreSingleLanguage" } elseif ($secilenImaj.ImageName -like "Home") { "Core" } else { "Professional" }
+        $edAd = if ($secilenImaj.ImageName -like "*Single Language*") { "CoreSingleLanguage" } elseif ($secilenImaj.ImageName -like "*Home*") { "Core" } else { "Professional" }
         "[EditionID]`r`n$edAd`r`n[Channel]`r`nRetail`r`n[VL]`r`n0" | Out-File "$setupDir\sources\ei.cfg" -Encoding ASCII
 
         $wcmNs = "http://" + "schemas.microsoft" + ".com/WMIConfig/2002/State"
-$xml = '<' + '?xml version="1.0" encoding="utf-8"?' + '><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="windowsPE"><component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><SetupUILanguage><UILanguage>' + $sysDil + '</UILanguage></SetupUILanguage><InputLocale>' + $klavye + '</InputLocale><SystemLocale>' + $sysDil + '</SystemLocale><UILanguage>' + $sysDil + '</UILanguage><UserLocale>' + $sysDil + '</UserLocale></component><component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><UserData><ProductKey><WillShowUI>Never</WillShowUI></ProductKey><AcceptEula>true</AcceptEula></UserData><UpgradeData><Upgrade>false</Upgrade></UpgradeData></component></settings><settings pass="oobeSystem"><component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>' + $klavye + '</InputLocale><SystemLocale>' + $sysDil + '</SystemLocale><UILanguage>' + $sysDil + '</UILanguage><UserLocale>' + $sysDil + '</UserLocale></component><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="' + $wcmNs + '"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><FirstLogonCommands><SynchronousCommand wcm:action="add" xmlns:wcm="' + $wcmNs + '"><Order>1</Order><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1</CommandLine></SynchronousCommand></FirstLogonCommands></component></settings></unattend>'        $xml | Out-File "$setupDir\unattend.xml" -Encoding UTF8
+        $xml = '<' + '?xml version="1.0" encoding="utf-8"?' + '><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="windowsPE"><component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><SetupUILanguage><UILanguage>' + $sysDil + '</UILanguage></SetupUILanguage><InputLocale>' + $klavye + '</InputLocale><SystemLocale>' + $sysDil + '</SystemLocale><UILanguage>' + $sysDil + '</UILanguage><UserLocale>' + $sysDil + '</UserLocale></component><component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><UserData><ProductKey><WillShowUI>Never</WillShowUI></ProductKey><AcceptEula>true</AcceptEula></UserData><UpgradeData><Upgrade>false</Upgrade></UpgradeData></component></settings><settings pass="oobeSystem"><component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>' + $klavye + '</InputLocale><SystemLocale>' + $sysDil + '</SystemLocale><UILanguage>' + $sysDil + '</UILanguage><UserLocale>' + $sysDil + '</UserLocale></component><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="' + $wcmNs + '"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><FirstLogonCommands><SynchronousCommand wcm:action="add" xmlns:wcm="' + $wcmNs + '"><Order>1</Order><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1</CommandLine></SynchronousCommand></FirstLogonCommands></component></settings></unattend>'
+        $xml | Out-File "$setupDir\unattend.xml" -Encoding UTF8
         $xml | Out-File "$setupDir\autounattend.xml" -Encoding UTF8
 
         $postPs1 = @'
@@ -255,7 +256,7 @@ if ($eksikler) {
     Write-Host "[3/4] Sadece unlem isaretli ($($eksikler.Count) adet) eksik aygit icin SDIO devreye aliniyor..." -ForegroundColor Yellow
     $sdioDir = "C:\Windows\Temp\SDIO"; New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null; $sdioZip = "$sdioDir\SDIO.zip"
     $sdioUrl = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/SDIO.zip")
-    Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$sdioUrl`" -o `"$sdioZip`" --silent" -Wait
+    & curl.exe -L --ssl-no-revoke $sdioUrl -o $sdioZip --silent
     if (-not (Test-Path $sdioZip) -or (Get-Item $sdioZip).Length -lt 1000000) { try { Invoke-WebRequest -Uri $sdioUrl -OutFile $sdioZip -UseBasicParsing } catch {} }
     if ((Test-Path $sdioZip) -and (Get-Item $sdioZip).Length -gt 1000000) {
         Unblock-File -Path $sdioZip -ErrorAction SilentlyContinue
@@ -279,7 +280,7 @@ try {
     $msSayfaUrl = ("https://" + "www.microsoft" + ".com/en-us/download/details.aspx?id=49117")
     $odtYedekUrl = ("https://" + "download.microsoft" + ".com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_17830-20162.exe")
 
-    Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$odtRelUrl`" -o `"$odtDir\odt.exe`" --silent" -Wait
+    & curl.exe -L --ssl-no-revoke $odtRelUrl -o "$odtDir\odt.exe" --silent
     if (-not (Test-Path "$odtDir\odt.exe") -or (Get-Item "$odtDir\odt.exe").Length -lt 1000000) {
         $odtUrl = $null
         try {
@@ -287,21 +288,21 @@ try {
             $odtUrl = [regex]::Match($msSayfa, 'https://download\.microsoft\.com/download/[^"'' ]+officedeploymenttool[^"'' ]+\.exe').Value
         } catch {}
         if (-not $odtUrl) { $odtUrl = $odtYedekUrl }
-        Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$odtUrl`" -o `"$odtDir\odt.exe`" --silent" -Wait
+        & curl.exe -L --ssl-no-revoke $odtUrl -o "$odtDir\odt.exe" --silent
     }
     if (-not (Test-Path "$odtDir\odt.exe") -or (Get-Item "$odtDir\odt.exe").Length -lt 1000000) { try { Invoke-WebRequest -Uri $odtRelUrl -OutFile "$odtDir\odt.exe" -UseBasicParsing } catch {} }
 
     if ((Test-Path "$odtDir\odt.exe") -and (Get-Item "$odtDir\odt.exe").Length -gt 1000000) {
         Unblock-File -Path "$odtDir\odt.exe" -ErrorAction SilentlyContinue
-        Start-Process -FilePath "$odtDir\odt.exe" -ArgumentList "/extract:`"$odtDir`" /quiet" -Wait
-        if (-not (Test-Path "$odtDir\setup.exe")) { Start-Process -FilePath "$odtDir\odt.exe" -ArgumentList "/quiet /extract:`"$odtDir`"" -Wait }
+        Start-Process -FilePath "$odtDir\odt.exe" -ArgumentList @("/extract:$odtDir", "/quiet") -Wait
+        if (-not (Test-Path "$odtDir\setup.exe")) { Start-Process -FilePath "$odtDir\odt.exe" -ArgumentList @("/quiet", "/extract:$odtDir") -Wait }
         if (Test-Path "$odtDir\setup.exe") {
             Unblock-File -Path "$odtDir\setup.exe" -ErrorAction SilentlyContinue
-            $t1 = "<" + "Configuration><Add OfficeClientEdition=`"64`" Channel=`"PerpetualVL2021`"><Product ID=`"ProPlus2021Volume`"><Language ID=`"$officeDil`" />"
-            $t2 = "<ExcludeApp ID=`"Access`" /><ExcludeApp ID=`"Groove`" /><ExcludeApp ID=`"Lync`" /><ExcludeApp ID=`"OneDrive`" /><ExcludeApp ID=`"OneNote`" /><ExcludeApp ID=`"Publisher`" /><ExcludeApp ID=`"Teams`" />"
-            $t3 = "</Product></Add><Display Level=`"None`" AcceptEULA=`"TRUE`" /></Configuration>"
+            $t1 = '<Configuration><Add OfficeClientEdition="64" Channel="PerpetualVL2021"><Product ID="ProPlus2021Volume"><Language ID="' + $officeDil + '" />'
+            $t2 = '<ExcludeApp ID="Access" /><ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" /><ExcludeApp ID="OneDrive" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Publisher" /><ExcludeApp ID="Teams" />'
+            $t3 = '</Product></Add><Display Level="None" AcceptEULA="TRUE" /></Configuration>'
             ($t1 + $t2 + $t3) | Out-File "$odtDir\config.xml" -Encoding UTF8
-            Start-Process -FilePath "$odtDir\setup.exe" -ArgumentList "/configure `"$odtDir\config.xml`"" -Wait
+            Start-Process -FilePath "$odtDir\setup.exe" -ArgumentList @("/configure", "$odtDir\config.xml") -Wait
         }
     }
     Remove-Item $odtDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -318,9 +319,9 @@ try {
             $wrSayfa = (Invoke-WebRequest -Uri $wrSayfaUrl -UseBasicParsing).Content
             $wrUrl = [regex]::Match($wrSayfa, 'https://www\.win-rar\.com/fileadmin/winrar-versions/[^"'' ]+winrar-x64-[^"'' ]+tr\.exe').Value
         } catch {}
-        if ($wrUrl) { Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$wrUrl`" -o `"$env:TEMP\wr.exe`" --silent" -Wait }
+        if ($wrUrl) { & curl.exe -L --ssl-no-revoke $wrUrl -o "$env:TEMP\wr.exe" --silent }
         if (-not (Test-Path "$env:TEMP\wr.exe") -or (Get-Item "$env:TEMP\wr.exe").Length -lt 1000000) {
-            Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$wrRelUrl`" -o `"$env:TEMP\wr.exe`" --silent" -Wait
+            & curl.exe -L --ssl-no-revoke $wrRelUrl -o "$env:TEMP\wr.exe" --silent
         }
         if (Test-Path "$env:TEMP\wr.exe") {
             Unblock-File -Path "$env:TEMP\wr.exe" -ErrorAction SilentlyContinue
@@ -335,17 +336,17 @@ try {
     if (-not (Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe")) {
         $chrUrl1 = ("https://" + "dl.google" + ".com/chrome/install/latest/chrome_installer.exe")
         $chrRelMsi = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/ChromeSetup.msi")
-        Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$chrUrl1`" -o `"$env:TEMP\chr.exe`" --silent" -Wait
+        & curl.exe -L --ssl-no-revoke $chrUrl1 -o "$env:TEMP\chr.exe" --silent
         if ((Test-Path "$env:TEMP\chr.exe") -and (Get-Item "$env:TEMP\chr.exe").Length -gt 500000) {
             Unblock-File -Path "$env:TEMP\chr.exe" -ErrorAction SilentlyContinue
-            Start-Process "$env:TEMP\chr.exe" -ArgumentList "/silent /install" -Wait
+            Start-Process "$env:TEMP\chr.exe" -ArgumentList @("/silent", "/install") -Wait
             Remove-Item "$env:TEMP\chr.exe" -Force -ErrorAction SilentlyContinue
         } else {
-            Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$chrRelMsi`" -o `"$env:TEMP\ChromeSetup.msi`" --silent" -Wait
+            & curl.exe -L --ssl-no-revoke $chrRelMsi -o "$env:TEMP\ChromeSetup.msi" --silent
             if (-not (Test-Path "$env:TEMP\ChromeSetup.msi") -or (Get-Item "$env:TEMP\ChromeSetup.msi").Length -lt 10000000) { try { Invoke-WebRequest -Uri $chrRelMsi -OutFile "$env:TEMP\ChromeSetup.msi" -UseBasicParsing } catch {} }
             if (Test-Path "$env:TEMP\ChromeSetup.msi") {
                 Unblock-File -Path "$env:TEMP\ChromeSetup.msi" -ErrorAction SilentlyContinue
-                Start-Process "msiexec.exe" -ArgumentList "/i `"$env:TEMP\ChromeSetup.msi`" /qn /norestart" -Wait
+                Start-Process "msiexec.exe" -ArgumentList @("/i", "$env:TEMP\ChromeSetup.msi", "/qn", "/norestart") -Wait
                 Remove-Item "$env:TEMP\ChromeSetup.msi" -Force -ErrorAction SilentlyContinue
             }
         }
@@ -363,8 +364,8 @@ Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction Silen
         $postPs1 | Out-File "$setupDir\sources\`$OEM`$\`$`$\Setup\Scripts\PostKurulum.ps1" -Encoding UTF8
         "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1`r`ndel `"%~f0`"" | Out-File "$setupDir\sources\`$OEM`$\`$`$\Setup\Scripts\SetupComplete.cmd" -Encoding ASCII
 
-        Write-Host "[3/3] Microsoft Resmi Kurulum Motoru (Tam Otomatik) baslatiliyor..." -ForegroundColor Green
-        Start-Process -FilePath "$setupDir\sources\setup.exe" -ArgumentList "/auto clean /quiet /dynamicupdate disable /unattend:"$setupDir\unattend.xml""
+        Write-Host "[3/3] Microsoft Resmi Kurulum Altyapisi (Tam Otomatik) baslatiliyor..." -ForegroundColor Green
+        Start-Process -FilePath "$setupDir\sources\setup.exe" -ArgumentList @("/auto", "clean", "/quiet", "/dynamicupdate", "disable", "/unattend:$setupDir\unattend.xml")
     } else { Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi!" -ForegroundColor Red }
 }
 
