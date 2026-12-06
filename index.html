@@ -365,7 +365,21 @@ Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction Silen
         "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1`r`ndel `"%~f0`"" | Out-File "$setupDir\sources\`$OEM`$\`$`$\Setup\Scripts\SetupComplete.cmd" -Encoding ASCII
 
         Write-Host "[3/3] Microsoft Resmi Kurulum Altyapisi (Tam Otomatik) baslatiliyor..." -ForegroundColor Green
-        Start-Process -FilePath "$setupDir\setup.exe" -ArgumentList @("/auto", "clean", "/quiet", "/dynamicupdate", "disable", "/unattend:$setupDir\unattend.xml")
+        $btKlasor = "C:\" + [char]36 + "WINDOWS.~BT"
+        if (Test-Path $btKlasor) { Remove-Item $btKlasor -Recurse -Force -ErrorAction SilentlyContinue }
+        $kurProc = Start-Process -FilePath "$setupDir\setup.exe" -ArgumentList @("/auto", "clean", "/quiet", "/dynamicupdate", "disable", "/unattend:$setupDir\unattend.xml") -PassThru
+        $kSayac = 0
+        while (-not $kurProc.HasExited -or (Get-Process -Name "SetupHost" -ErrorAction SilentlyContinue)) {
+            $kSayac++
+            $btBoyut = if (Test-Path $btKlasor) { (Get-ChildItem -Path $btKlasor -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum } else { 0 }
+            $btGb = [math]::Round($btBoyut / 1GB, 2)
+            $kYuzde = if ($btBoyut -gt 0) { [math]::Min(99, [math]::Max(5, [math]::Round(($btBoyut / 6500000000) * 100))) } else { [math]::Min(10, $kSayac) }
+            Yesil-Cubuk "[KURULUM] Sistem Hazirlaniyor ($btGb GB)" $kYuzde
+            Start-Sleep -Seconds 3
+        }
+        Yesil-Cubuk "[KURULUM] Yeniden Baslatiliyor" 100
+        Write-Host ""
+       
     } else { Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi!" -ForegroundColor Red }
 }
 
