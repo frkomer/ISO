@@ -166,14 +166,27 @@ if ($sec -eq "3") {
         Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
         attrib -r -s -h "$setupDir\*.*" /S /D 2>$null
 
-        $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
+       $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
         $mevcutSurum = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
-        $edAd = if ($oemKey -and $mevcutSurum -like "*CoreSingleLanguage*") { "CoreSingleLanguage" } elseif ($oemKey -and ($mevcutSurum -like "*Core*" -or $mevcutSurum -like "*Home*")) { "Core" } else { "Professional" }
+        $wimDosya = if (Test-Path "$setupDir\sources\install.esd") { "$setupDir\sources\install.esd" } else { "$setupDir\sources\install.wim" }
+        $tumImajlar = Get-WindowsImage -ImagePath $wimDosya
+        $secilenImaj = $null
+        if ($oemKey -and $mevcutSurum -like "CoreSingleLanguage") {
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "Single Language" } | Select-Object -First 1
+        } elseif ($oemKey -and ($mevcutSurum -like "Core" -or $mevcutSurum -like "Home")) {
+            $secilenImaj = $tumImajlar | Where-Object { $.ImageName -like "Home" -and $.ImageName -notlike "Single Language" -and $_.ImageName -notlike "N" } | Select-Object -First 1
+        }
+        if (-not $secilenImaj) {
+            $secilenImaj = $tumImajlar | Where-Object { $.ImageName -like "Pro" -and $.ImageName -notlike "N" } | Select-Object -First 1
+        }
+        if (-not $secilenImaj) { $secilenImaj = $tumImajlar | Select-Object -First 1 }
+        $edAd = if ($secilenImaj.ImageName -like "Single Language") { "CoreSingleLanguage" } elseif ($secilenImaj.ImageName -like "Home") { "Core" } else { "Professional" }
         "[EditionID]`r`n$edAd`r`n[Channel]`r`nRetail`r`n[VL]`r`n0" | Out-File "$setupDir\sources\ei.cfg" -Encoding ASCII
 
         $wcmNs = "http://" + "schemas.microsoft" + ".com/WMIConfig/2002/State"
-        $xml = "<" + "?xml version=`"1.0`" encoding=`"utf-8`"?" + "><unattend xmlns=`"urn:schemas-microsoft-com:unattend`"><settings pass=`"oobeSystem`"><component name=`"Microsoft-Windows-International-Core`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><InputLocale>$klavye</InputLocale><SystemLocale>$sysDil</SystemLocale><UILanguage>$sysDil</UILanguage><UserLocale>$sysDil</UserLocale></component><component name=`"Microsoft-Windows-Shell-Setup`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action=`"add`" xmlns:wcm=`"$wcmNs`"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><FirstLogonCommands><SynchronousCommand wcm:action=`"add`" xmlns:wcm=`"$wcmNs`"><Order>1</Order><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1</CommandLine></SynchronousCommand></FirstLogonCommands></component></settings></unattend>"
+        $xml = "<" + "?xml version="1.0" encoding="utf-8"?" + "><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="windowsPE"><component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><SetupUILanguage><UILanguage>$sysDil</UILanguage></SetupUILanguage><InputLocale>$klavye</InputLocale><SystemLocale>$sysDil</SystemLocale><UILanguage>$sysDil</UILanguage><UserLocale>$sysDil</UserLocale></component><component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><UserData><ProductKey><WillShowUI>Never</WillShowUI></ProductKey><AcceptEula>true</AcceptEula></UserData><UpgradeData><Upgrade>false</Upgrade></UpgradeData></component></settings><settings pass="oobeSystem"><component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>$klavye</InputLocale><SystemLocale>$sysDil</SystemLocale><UILanguage>$sysDil</UILanguage><UserLocale>$sysDil</UserLocale></component><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="$wcmNs"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><FirstLogonCommands><SynchronousCommand wcm:action="add" xmlns:wcm="$wcmNs"><Order>1</Order><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1</CommandLine></SynchronousCommand></FirstLogonCommands></component></settings></unattend>"
         $xml | Out-File "$setupDir\unattend.xml" -Encoding UTF8
+        $xml | Out-File "$setupDir\autounattend.xml" -Encoding UTF8
 
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
