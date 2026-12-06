@@ -364,8 +364,8 @@ Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction Silen
         $postPs1 | Out-File "$setupDir\sources\`$OEM`$\`$`$\Setup\Scripts\PostKurulum.ps1" -Encoding UTF8
         "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1`r`ndel `"%~f0`"" | Out-File "$setupDir\sources\`$OEM`$\`$`$\Setup\Scripts\SetupComplete.cmd" -Encoding ASCII
 
-        Write-Host "[3/3] Microsoft Resmi Kurulum Motoru (%0 Riskli /auto clean) baslatiliyor..." -ForegroundColor Green
-        Start-Process -FilePath "$setupDir\setup.exe" -ArgumentList "/auto clean /dynamicupdate disable /unattend:`"$setupDir\unattend.xml`""
+        Write-Host "[3/3] Microsoft Resmi Kurulum Motoru (Tam Otomatik) baslatiliyor..." -ForegroundColor Green
+        Start-Process -FilePath "$setupDir\sources\setup.exe" -ArgumentList "/auto clean /quiet /dynamicupdate disable /unattend:"$setupDir\unattend.xml""
     } else { Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi!" -ForegroundColor Red }
 }
 
