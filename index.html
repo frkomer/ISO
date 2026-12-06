@@ -30,9 +30,9 @@ function Resmi-Iso-Indir {
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
     Write-Host "`n[1/2] Resmi Microsoft ISO baglantisi olusturuluyor (Penceresiz API Motoru)..." -ForegroundColor Cyan
-    Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke "$fidoUrl1" -o "$fidoScript" --silent" -Wait
+    & curl.exe -L --ssl-no-revoke $fidoUrl1 -o $fidoScript --silent
     if (-not (Test-Path $fidoScript) -or (Get-Item $fidoScript).Length -lt 5000) {
-        Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke "$fidoUrl2" -o "$fidoScript" --silent" -Wait
+        & curl.exe -L --ssl-no-revoke $fidoUrl2 -o $fidoScript --silent
     }
     if (-not (Test-Path $fidoScript) -or (Get-Item $fidoScript).Length -lt 5000) {
         try { Invoke-WebRequest -Uri $fidoUrl2 -OutFile $fidoScript -UseBasicParsing } catch {}
@@ -50,7 +50,7 @@ function Resmi-Iso-Indir {
 
     if ($isoLink -and $isoLink -like "http*") {
         Write-Host "[2/2] Resmi Microsoft sunucusundan ISO indiriliyor ($sysDil - Penceresiz Hizli Indirme)..." -ForegroundColor Yellow
-        $dlProc = Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke "$isoLink" -o "$isoTamYol" --silent" -PassThru
+        $dlProc = Start-Process -FilePath "curl.exe" -ArgumentList @("-L", "--ssl-no-revoke", $isoLink, "-o", $isoTamYol, "--silent") -PassThru
         while (-not $dlProc.HasExited) {
             $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } else { 0 }
             $gb = [math]::Round($boyut / 1GB, 2)
