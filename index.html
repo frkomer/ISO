@@ -226,17 +226,41 @@ if ($sec -eq "3") {
         $xml | Out-File "Z:\unattend.xml" -Encoding UTF8
 
         $postPs1 = @'
-Write-Host "=== POST-FORMAT AUTO DRIVER & GPU SUITE / FORMAT SONRASI OTOMATIK SURUCU KURULUMU ===" -ForegroundColor Cyan
+Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
+$mailAdres = "developer.educationn" + "@" + "gmail.com"
+$mailLink = "mailto:" + $mailAdres + "?subject=Uzaktan%20Teknik%20Destek%20ve%20Randevu%20Talebi&body=Merhaba%2C%20uzaktan%20teknik%20destek%20hizmeti%20icin%20randevu%20almak%20istiyorum.%20Musait%20oldugunuz%20saati%20paylasabilir%20misiniz%3F"
 New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Force | Out-Null
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "Manufacturer" -Value "Prepared by frkomer" -Force
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "Model" -Value "Pro System Setup" -Force
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "SupportHours" -Value "7/24 Uzaktan Teknik Destek" -Force
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "SupportURL" -Value "mailto:developer.educationn@gmail.com" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "Model" -Value "Kurumsal & Bireysel Sistem Kurulumu" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "SupportHours" -Value "Randevulu Ucretli Uzaktan Teknik Destek" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Name "SupportURL" -Value $mailLink -Force
+New-Item -Path "HKLM:\SOFTWARE\frkomer" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\frkomer" -Name "Hazirlayan" -Value "Prepared by frkomer" -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\frkomer" -Name "Iletisim" -Value $mailAdres -Force
+$kisayolIcerik = "[InternetShortcut]`r`nURL=" + $mailLink + "`r`nIconIndex=13`r`nIconFile=%SystemRoot%\System32\SHELL32.dll"
+$kisayolIcerik | Out-File "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Prepared by frkomer - Destek ve Randevu.url" -Encoding ASCII
+try {
+    Add-Type -AssemblyName System.Drawing
+    $wpKaynak = "C:\Windows\Web\Wallpaper\Windows\img0.jpg"
+    $wpHedef = "C:\Windows\Web\Wallpaper\frkomer_wp.jpg"
+    $bmp = New-Object System.Drawing.Bitmap(1920, 1080)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    if (Test-Path $wpKaynak) { $img = [System.Drawing.Image]::FromFile($wpKaynak); $g.DrawImage($img, 0, 0, 1920, 1080); $img.Dispose() } else { $g.Clear([System.Drawing.Color]::FromArgb(15, 35, 75)) }
+    $g.SmoothingMode = 'AntiAlias'
+    $f1 = New-Object System.Drawing.Font("Segoe UI", 15, [System.Drawing.FontStyle]::Bold)
+    $f2 = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Regular)
+    $firca = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(165, 255, 255, 255))
+    $g.DrawString("Prepared by frkomer", $f1, $firca, 1650, 975)
+    $g.DrawString("Ucretli Uzaktan Teknik Destek", $f2, $firca, 1650, 1003)
+    $g.Dispose(); $bmp.Save($wpHedef, [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
+    Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "WallPaper" -Value $wpHedef -Force
+    rundll32.exe user32.dll,UpdatePerUserSystemParameters
+} catch {}
 Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
 Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax -ErrorAction SilentlyContinue
-Write-Host "[1/3] Internet baglantisi bekleniyor..." -ForegroundColor Yellow
+Write-Host "[1/4] Internet baglantisi bekleniyor..." -ForegroundColor Yellow
 while (-not (Test-Connection -ComputerName 8.8.8.8 -Count 1 -Quiet)) { Start-Sleep -Seconds 3 }
-Write-Host "[2/3] Marka, Ekran Karti (NVIDIA/AMD/Intel) ve Windows Update suruculeri kuruluyor..." -ForegroundColor Yellow
+Write-Host "[2/4] Marka, Ekran Karti (NVIDIA/AMD/Intel) ve Windows Update suruculeri kuruluyor..." -ForegroundColor Yellow
 try {
     $bakimKod = (Invoke-WebRequest -Uri ("https://" + "frkomer.github" + ".io/Bakim") -UseBasicParsing).Content
     $fonk = [regex]::Match($bakimKod, 'function Winget-Veya-ResmiKur[\s\S]*?(?=Write-Host "===)').Value
@@ -249,7 +273,7 @@ try {
 pnputil /scan-devices | Out-Null; Start-Sleep -Seconds 5
 $eksikler = Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 }
 if ($eksikler) {
-    Write-Host "[3/3] Sadece unlem isaretli ($($eksikler.Count) adet) eksik aygit icin SDIO devreye aliniyor..." -ForegroundColor Yellow
+    Write-Host "[3/4] Sadece unlem isaretli ($($eksikler.Count) adet) eksik aygit icin SDIO devreye aliniyor..." -ForegroundColor Yellow
     $sdioDir = "C:\Windows\Temp\SDIO"; New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null; $sdioZip = "$sdioDir\SDIO.zip"
     Start-Process "curl.exe" -ArgumentList "-L `"$("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/SDIO.zip")`" -o `"$sdioZip`" --silent" -Wait
     if ((Test-Path $sdioZip) -and (Get-Item $sdioZip).Length -gt 1000000) {
@@ -258,8 +282,22 @@ if ($eksikler) {
         if ($sdioExe) { Start-Process -FilePath $sdioExe.FullName -ArgumentList "-onlymissing -autoinstall -nostop -autoclose" -Wait }
     }
     Remove-Item $sdioDir -Recurse -Force -ErrorAction SilentlyContinue
-} else { Write-Host "[3/3] Tum aygitlar Windows Update & OEM ile kuruldu, unlem isaretli donanim kalmadi!" -ForegroundColor Green }
-Write-Host "`nTUM FORMAT VE SURUCU KURULUMLARI CAKISMA OLMADAN TAMAMLANDI!" -ForegroundColor Green
+} else { Write-Host "[3/4] Tum aygitlar Windows Update & OEM ile kuruldu, unlem isaretli donanim kalmadi!" -ForegroundColor Green }
+Write-Host "[4/4] Office 2021 (Word, Excel, PowerPoint, Outlook), WinRAR ve Google Chrome kuruluyor..." -ForegroundColor Yellow
+try {
+    $odtDir = "C:\Windows\Temp\ODT2021"; New-Item -ItemType Directory -Force -Path $odtDir | Out-Null
+    $odtUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/setup.exe"
+    Start-Process "curl.exe" -ArgumentList "-L `"$odtUrl`" -o `"$odtDir\setup.exe`" --silent" -Wait
+    if ((Test-Path "$odtDir\setup.exe") -and (Get-Item "$odtDir\setup.exe").Length -gt 1000000) {
+        $offXml = '<Configuration><Add OfficeClientEdition="64" Channel="PerpetualVL2021"><Product ID="ProPlus2021Volume"><Language ID="tr-tr" /><ExcludeApp ID="Access" /><ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" /><ExcludeApp ID="OneDrive" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Publisher" /><ExcludeApp ID="Teams" /></Product></Add><Display Level="None" AcceptEULA="TRUE" /></Configuration>'
+        $offXml | Out-File "$odtDir\config.xml" -Encoding UTF8
+        Start-Process -FilePath "$odtDir\setup.exe" -ArgumentList "/configure `"$odtDir\config.xml`"" -Wait
+    }
+    Remove-Item $odtDir -Recurse -Force -ErrorAction SilentlyContinue
+    winget install --id RARLab.WinRAR --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
+    winget install --id Google.Chrome --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
+} catch {}
+Write-Host "`nTUM FORMAT, SURUCU VE UYGULAMA KURULUMLARI TAMAMLANDI!" -ForegroundColor Green
 Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction SilentlyContinue
 '@
         $postPs1 | Out-File "Z:\PostKurulum.ps1" -Encoding UTF8
