@@ -1,5 +1,7 @@
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinApi { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); }' -ErrorAction SilentlyContinue
 
 function Yesil-Cubuk {
     param([string]$Etiket, [int]$Yuzde)
@@ -40,11 +42,13 @@ function Resmi-Iso-Indir {
     $surumSec = Read-Host "Version / Surum Secin (1 veya 2)"
     if ($surumSec -notin @("1","2")) { return $null }
 
+    Get-Process -Name "SetupHost","MCT10","MCT11" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
     $dosyaAdi = if ($surumSec -eq "1") { "Win11_${sysDil}_x64.iso" } else { "Win10_${sysDil}_x64.iso" }
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
+    $wsKlasor = "C:\" + [char]36 + "Windows.~WS"
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
-    if (Test-Path "C:\`$Windows.~WS") { Remove-Item "C:\`$Windows.~WS" -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $wsKlasor) { Remove-Item $wsKlasor -Recurse -Force -ErrorAction SilentlyContinue }
 
     $relDosya = if ($surumSec -eq "1") { "MCT11.exe" } else { "MCT10.exe" }
     $fwId = if ($surumSec -eq "1") { "2156546" } else { "2265011" }
@@ -73,27 +77,44 @@ function Resmi-Iso-Indir {
     }
 
     Unblock-File -Path $mctExe -ErrorAction SilentlyContinue
-    Write-Host "[2/2] UI Otomasyon motoru baslatiliyor ($sysDil dilinde otomatik indirilecek)..." -ForegroundColor Yellow
-    $mctProc = Start-Process -FilePath $mctExe -ArgumentList "/Eula Accept" -PassThru
+    Write-Host "[2/2] Cift Katmanli UI Otomasyon motoru baslatiliyor ($sysDil dilinde otomatik indirilecek)..." -ForegroundColor Yellow
+    Start-Process -FilePath $mctExe -ArgumentList "/Eula Accept"
     $masaustu = [System.Windows.Automation.AutomationElement]::RootElement
     $adim = 0
     $sayac = 0
 
     while ($true) {
         $sayac++
-        $pKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "SetupHostWindow")
-        $pencere = $masaustu.FindFirst([System.Windows.Automation.TreeScope]::Children, $pKosul)
-        if (-not $pencere -and $mctProc -and -not $mctProc.HasExited -and $mctProc.MainWindowHandle -ne 0) {
-            try { $pencere = [System.Windows.Automation.AutomationElement]::FromHandle($mctProc.MainWindowHandle) } catch {}
+        $pencere = $null
+        $hwnd = [IntPtr]::Zero
+        $shProc = Get-Process -Name "SetupHost" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($shProc) {
+            $hwnd = $shProc.MainWindowHandle
+            try { $pencere = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd) } catch {}
+        }
+        if (-not $pencere) {
+            $pKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "SetupHostWindow")
+            $pencere = $masaustu.FindFirst([System.Windows.Automation.TreeScope]::Children, $pKosul)
+            if ($pencere) { $hwnd = [IntPtr]$pencere.Current.NativeWindowHandle }
         }
 
-        if ($pencere) {
+        if ($pencere -and $hwnd -ne [IntPtr]::Zero) {
+            [WinApi]::ShowWindow($hwnd, 9) | Out-Null
+            [WinApi]::SetForegroundWindow($hwnd) | Out-Null
+
             if ($adim -eq 0) {
-                if (UI-Tikla $pencere @("İleri", "Next", "Weiter", "Suivant", "Siguiente")) { $adim = 1; Start-Sleep -Seconds 2 }
+                $ok = UI-Tikla $pencere @("İleri", "Next", "Weiter", "Suivant", "Siguiente")
+                if (-not $ok -and $sayac -gt 4) { [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); $ok = $true }
+                if ($ok) { $adim = 1; Start-Sleep -Seconds 3 }
             } elseif ($adim -eq 1) {
-                if (UI-Tikla $pencere @("ISO dosyası", "ISO file", "ISO-Datei", "Fichier ISO", "Archivo ISO")) {
+                $ok = UI-Tikla $pencere @("ISO dosyası", "ISO file", "ISO-Datei", "Fichier ISO", "Archivo ISO")
+                if ($ok) {
                     Start-Sleep -Milliseconds 600
-                    if (UI-Tikla $pencere @("İleri", "Next", "Weiter", "Suivant", "Siguiente")) { $adim = 2; Start-Sleep -Seconds 2 }
+                    $null = UI-Tikla $pencere @("İleri", "Next", "Weiter", "Suivant", "Siguiente")
+                    $adim = 2; Start-Sleep -Seconds 3
+                } elseif ($sayac -gt 8) {
+                    [System.Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
+                    $adim = 2; Start-Sleep -Seconds 3
                 }
             } elseif ($adim -eq 2) {
                 $kKosul = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "#32770")
@@ -108,16 +129,20 @@ function Resmi-Iso-Indir {
                         $valPat.SetValue($isoTamYol)
                         Start-Sleep -Milliseconds 600
                         if (UI-Tikla $kaydetPencere @("Kaydet", "Save", "Speichern", "Enregistrer", "Guardar")) { $adim = 3 }
+                    } else {
+                        Set-Clipboard -Value $isoTamYol
+                        [System.Windows.Forms.SendKeys]::SendWait("^v{ENTER}")
+                        $adim = 3
                     }
                 }
             } elseif ($adim -eq 3) {
                 $null = UI-Tikla $pencere @("Son", "Finish", "Fertig stellen", "Terminer", "Finalizar")
             }
-        } elseif ($adim -ge 3) {
+        } elseif ($adim -ge 3 -and -not $shProc) {
             break
         }
 
-        $esd = Get-ChildItem -Path "C:\`$Windows.~WS" -Recurse -Filter "*.esd" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $esd = Get-ChildItem -Path $wsKlasor -Recurse -Filter "*.esd" -ErrorAction SilentlyContinue | Select-Object -First 1
         $boyut = if (Test-Path $isoTamYol) { (Get-Item $isoTamYol).Length } elseif ($esd) { $esd.Length } else { 0 }
         $gb = [math]::Round($boyut / 1GB, 2)
         $yuzde = if ($boyut -gt 0) { [math]::Min(98, [math]::Round(($boyut / 5500000000) * 100)) } else { [math]::Min(15, $sayac) }
