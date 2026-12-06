@@ -177,10 +177,10 @@ if ($sec -eq "2") {
     if ($isoYol -and (Test-Path $isoYol)) {
         Write-Host "ISO sanal surucuye baglaniyor..." -ForegroundColor Cyan
         $mount = Mount-DiskImage -ImagePath $isoYol -PassThru
-        Start-Sleep -Seconds 2
-        $harf = ($mount | Get-Volume).DriveLetter
+        $harf = $null; $deneme = 0
+        while (-not $harf -and $deneme -lt 15) { Start-Sleep -Seconds 1; $deneme++; $harf = ($mount | Get-Volume).DriveLetter }
         $setupExe = $harf + ":\setup.exe"
-        if (Test-Path $setupExe) {
+        if ($harf -and (Test-Path $setupExe)) {
             Write-Host "Windows Kurulum Sihirbazi baslatiliyor (Dosyalarinizi koruyarak yukseltebilirsiniz)..." -ForegroundColor Green
             Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable"
         } else {
@@ -209,6 +209,7 @@ if ($sec -eq "3") {
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"') }
 
     if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4000000000) {
+        dism /Cleanup-Wim 2>$null | Out-Null
         Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
         Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax -ErrorAction SilentlyContinue
 
@@ -218,14 +219,20 @@ if ($sec -eq "3") {
         diskpart /s $dpFile | Out-Null; Remove-Item $dpFile -Force
 
         Write-Host "[2/4] ISO dosyalari ve anakart OEM lisansina uygun surum hazirlaniyor..." -ForegroundColor Yellow
-        $mount = Mount-DiskImage -ImagePath $isoYol -PassThru; Start-Sleep -Seconds 2
-        $harf = ($mount | Get-Volume).DriveLetter
+        $mount = Mount-DiskImage -ImagePath $isoYol -PassThru
+        $harf = $null; $deneme = 0
+        while (-not $harf -and $deneme -lt 15) { Start-Sleep -Seconds 1; $deneme++; $harf = ($mount | Get-Volume).DriveLetter }
         New-Item -ItemType Directory -Force -Path "Z:\boot","Z:\sources" | Out-Null
-        Copy-Item "${harf}:\boot\boot.sdi" "Z:\boot\boot.sdi" -Force
-        Copy-Item "${harf}:\sources\boot.wim" "Z:\sources\boot.wim" -Force
+        cmd /c copy /Y "${harf}:\boot\boot.sdi" "Z:\boot\boot.sdi" | Out-Null
+        cmd /c copy /Y "${harf}:\sources\boot.wim" "Z:\sources\boot.wim" | Out-Null
         $wimKaynak = if (Test-Path "${harf}:\sources\install.esd") { "${harf}:\sources\install.esd" } else { "${harf}:\sources\install.wim" }
         $wimHedef = "Z:\sources\" + (Split-Path $wimKaynak -Leaf)
-        Copy-Item $wimKaynak $wimHedef -Force
+        cmd /c copy /Y "$wimKaynak" "$wimHedef" | Out-Null
+
+        takeown /F "Z:\sources\boot.wim" /A 2>$null | Out-Null
+        icacls "Z:\sources\boot.wim" /grant Administrators:F 2>$null | Out-Null
+        attrib -r -s -h "Z:\sources\boot.wim"
+        attrib -r -s -h "$wimHedef"
 
         $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
         $mevcutSurum = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
@@ -246,13 +253,20 @@ if ($sec -eq "3") {
         Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
 
         Write-Host "[3/4] WinPE cekirdegine sifir mudahale DISM kurulum motoru gomuluyor..." -ForegroundColor Yellow
-        $peMnt = "Z:\PEMount"; New-Item -ItemType Directory -Force -Path $peMnt | Out-Null
-        Mount-WindowsImage -ImagePath "Z:\sources\boot.wim" -Index 1 -Path $peMnt | Out-Null
-        "[LaunchApps]`r`n%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c X:\kur.cmd" | Out-File "$peMnt\Windows\System32\winpeshl.ini" -Encoding ASCII
+        $peMnt = "C:\Windows\Temp\PEMount"
+        Remove-Item $peMnt -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $peMnt | Out-Null
+        Add-MpPreference -ExclusionPath "Z:\","$peMnt" -ErrorAction SilentlyContinue
         $kurCmd = "@echo off`r`nwpeinit`r`nping -n 4 127.0.0.1 >nul`r`nfor %%d in (C D E F G H I J K L M N O P Q R S T U V W) do (if exist `"%%d:\Windows\System32\ntoskrnl.exe`" (format %%d: /fs:ntfs /q /y /v:Windows & set HEDEF=%%d & goto :kur))`r`n:kur`r`nfor %%z in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do (if exist `"%%z:\sources\boot.wim`" set KAYNAK=%%z)`r`nset WIM=%KAYNAK%:\sources\install.esd`r`nif exist `"%KAYNAK%:\sources\install.wim`" set WIM=%KAYNAK%:\sources\install.wim`r`ndism /Apply-Image /ImageFile:`"%WIM%`" /Index:$imgIdx /ApplyDir:%HEDEF%:\`r`ncopy `"%KAYNAK%:\unattend.xml`" `"%HEDEF%:\Windows\Panther\unattend.xml`" /Y`r`nmkdir `"%HEDEF%:\Windows\Setup\Scripts`"`r`ncopy `"%KAYNAK%:\SetupComplete.cmd`" `"%HEDEF%:\Windows\Setup\Scripts\SetupComplete.cmd`" /Y`r`ncopy `"%KAYNAK%:\PostKurulum.ps1`" `"%HEDEF%:\Windows\Setup\Scripts\PostKurulum.ps1`" /Y`r`nbcdboot %HEDEF%:\Windows /f ALL`r`nwpeutil reboot"
-        $kurCmd | Out-File "$peMnt\kur.cmd" -Encoding ASCII
-        Dismount-WindowsImage -Path $peMnt -Save | Out-Null
-        Remove-Item $peMnt -Force -ErrorAction SilentlyContinue
+        $peImajlar = Get-WindowsImage -ImagePath "Z:\sources\boot.wim"
+        foreach ($peImg in $peImajlar) {
+            Mount-WindowsImage -ImagePath "Z:\sources\boot.wim" -Index $peImg.ImageIndex -Path $peMnt | Out-Null
+            "[LaunchApps]`r`n%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c X:\kur.cmd" | Out-File "$peMnt\Windows\System32\winpeshl.ini" -Encoding ASCII
+            $kurCmd | Out-File "$peMnt\kur.cmd" -Encoding ASCII
+            Dismount-WindowsImage -Path $peMnt -Save | Out-Null
+        }
+        Remove-MpPreference -ExclusionPath "Z:\","$peMnt" -ErrorAction SilentlyContinue
+        Remove-Item $peMnt -Recurse -Force -ErrorAction SilentlyContinue
 
         $xml = "<" + "?xml version=`"1.0`" encoding=`"utf-8`"?" + "><unattend xmlns=`"urn:schemas-microsoft-com:unattend`"><settings pass=`"oobeSystem`"><component name=`"Microsoft-Windows-International-Core`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><InputLocale>041f:0000041f</InputLocale><SystemLocale>tr-TR</SystemLocale><UILanguage>tr-TR</UILanguage><UserLocale>tr-TR</UserLocale></component><component name=`"Microsoft-Windows-Shell-Setup`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action=`"add`" xmlns:wcm=`"http://microsoft.com`"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><TimeZone>Turkey Standard Time</TimeZone></component></settings></unattend>"
         $xml | Out-File "Z:\unattend.xml" -Encoding UTF8
@@ -435,6 +449,7 @@ Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction Silen
         Write-Host "[4/4] WinPE boot kaydi yaziliyor, 5 saniye icinde tam otomatik format basliyor..." -ForegroundColor Green
         $isEfi = (Get-Partition | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" }) -ne $null
         $winLoad = if ($isEfi) { "\windows\system32\winload.efi" } else { "\windows\system32\winload.exe" }
+        bcdedit /delete "{ramdiskoptions}" /f 2>$null | Out-Null
         bcdedit /create "{ramdiskoptions}" /d "Windows PE" | Out-Null; bcdedit /set "{ramdiskoptions}" ramdisksdidevice partition=Z: | Out-Null; bcdedit /set "{ramdiskoptions}" ramdisksdipath \boot\boot.sdi | Out-Null
         $guid = [regex]::Match((bcdedit /create /d "USB-Less WinPE DISM Setup" /application osloader), "\{[a-fA-F0-9\-]+\}").Value
         bcdedit /set $guid device "ramdisk=[Z:]\sources\boot.wim,{ramdiskoptions}" | Out-Null; bcdedit /set $guid path $winLoad | Out-Null; bcdedit /set $guid osdevice "ramdisk=[Z:]\sources\boot.wim,{ramdiskoptions}" | Out-Null; bcdedit /set $guid systemroot \windows | Out-Null; bcdedit /set $guid detecthal yes | Out-Null; bcdedit /set $guid winpe yes | Out-Null; bcdedit /bootsequence $guid | Out-Null
