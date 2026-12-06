@@ -45,18 +45,32 @@ function Resmi-Iso-Indir {
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
 
     $relDosya = if ($surumSec -eq "1") { "MCT11.exe" } else { "MCT10.exe" }
-    $mctUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/$relDosya"
+    $fwId = if ($surumSec -eq "1") { "2156546" } else { "2265011" }
+    $url1 = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/" + $relDosya)
+    $url2 = ("https://" + "go.microsoft" + ".com/fwlink/?LinkId=" + $fwId)
     $mctExe = "$env:TEMP\$relDosya"
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
 
-    Write-Host "`n[1/2] GitHub Release uzerinden resmi Microsoft araci cekiliyor ($relDosya)..." -ForegroundColor Cyan
-    Start-Process "curl.exe" -ArgumentList "-L `"$mctUrl`" -o `"$mctExe`" --silent" -Wait
+    Write-Host "`n[1/2] Resmi Microsoft araci cekiliyor (1. Kademe: GitHub Release)..." -ForegroundColor Cyan
+    Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$url1`" -o `"$mctExe`" --silent" -Wait
 
     if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
-        Write-Host "ERROR: Release dosyasi indirilemedi! Baglantiyi kontrol edin." -ForegroundColor Red
+        Write-Host "[Yedek-1] Microsoft resmi sunucusuna geciliyor..." -ForegroundColor Yellow
+        Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$url2`" -o `"$mctExe`" --silent" -Wait
+    }
+    if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
+        Write-Host "[Yedek-2] PowerShell indirme motoruna geciliyor..." -ForegroundColor Yellow
+        try { Invoke-WebRequest -Uri $url2 -OutFile $mctExe -UseBasicParsing } catch {}
+    }
+
+    if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
+        Write-Host "ERROR: 3 kademeli indirme basarisiz! Yerel ISO kontrol ediliyor..." -ForegroundColor Red
+        $yerel = Get-ChildItem -Path $HedefKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4000000000 } | Select-Object -First 1
+        if ($yerel) { return $yerel.FullName }
         return $null
     }
 
+    Unblock-File -Path $mctExe -ErrorAction SilentlyContinue
     Write-Host "[2/2] UI Otomasyon motoru baslatiliyor (Adimlar otomatik tiklanacak)..." -ForegroundColor Yellow
     Start-Process -FilePath $mctExe -ArgumentList "/Eula Accept"
     $masaustu = [System.Windows.Automation.AutomationElement]::RootElement
@@ -195,12 +209,15 @@ if ($sec -eq "3") {
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu (orn: C:\WindowsISO\Win11_Turkce_x64.iso)").Trim('"') }
 
     if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4000000000) {
+        Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
+        Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax -ErrorAction SilentlyContinue
+
         Write-Host "[1/4] 10GB Sanal WinPE bolumu (Z:) olusturuluyor..." -ForegroundColor Cyan
         $dpFile = "$env:TEMP\dp_z.txt"
         "select volume C`nshrink desired=10240 minimum=9800`ncreate partition primary`nformat quick fs=ntfs label=`"WinPE`"`nassign letter=Z`nexit" | Out-File $dpFile -Encoding ASCII
         diskpart /s $dpFile | Out-Null; Remove-Item $dpFile -Force
 
-        Write-Host "[2/4] ISO dosyalari kopyalaniyor..." -ForegroundColor Yellow
+        Write-Host "[2/4] ISO dosyalari ve anakart OEM lisansina uygun surum hazirlaniyor..." -ForegroundColor Yellow
         $mount = Mount-DiskImage -ImagePath $isoYol -PassThru; Start-Sleep -Seconds 2
         $harf = ($mount | Get-Volume).DriveLetter
         New-Item -ItemType Directory -Force -Path "Z:\boot","Z:\sources" | Out-Null
@@ -209,24 +226,44 @@ if ($sec -eq "3") {
         $wimKaynak = if (Test-Path "${harf}:\sources\install.esd") { "${harf}:\sources\install.esd" } else { "${harf}:\sources\install.wim" }
         $wimHedef = "Z:\sources\" + (Split-Path $wimKaynak -Leaf)
         Copy-Item $wimKaynak $wimHedef -Force
-        $proImg = Get-WindowsImage -ImagePath $wimHedef | Where-Object { $_.ImageName -like "*Pro*" -and $_.ImageName -notlike "*N*" } | Select-Object -First 1
-        $imgIdx = if ($proImg) { $proImg.ImageIndex } else { 1 }
+
+        $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
+        $mevcutSurum = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+        $tumImajlar = Get-WindowsImage -ImagePath $wimHedef
+        $secilenImaj = $null
+        if ($oemKey -and $mevcutSurum -like "*CoreSingleLanguage*") {
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Single Language*" } | Select-Object -First 1
+        } elseif ($oemKey -and ($mevcutSurum -like "*Core*" -or $mevcutSurum -like "*Home*")) {
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Home*" -and $_.ImageName -notlike "*Single Language*" -and $_.ImageName -notlike "*N*" } | Select-Object -First 1
+        }
+        if (-not $secilenImaj) {
+            $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Pro*" -and $_.ImageName -notlike "*N*" } | Select-Object -First 1
+        }
+        if (-not $secilenImaj) { $secilenImaj = $tumImajlar | Select-Object -First 1 }
+        $imgIdx = $secilenImaj.ImageIndex
+        $edAd = if ($secilenImaj.ImageName -like "*Single Language*") { "CoreSingleLanguage" } elseif ($secilenImaj.ImageName -like "*Home*") { "Core" } else { "Professional" }
+        "[EditionID]`r`n$edAd`r`n[Channel]`r`nRetail`r`n[VL]`r`n0" | Out-File "Z:\sources\ei.cfg" -Encoding ASCII
         Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
 
         Write-Host "[3/4] WinPE cekirdegine sifir mudahale DISM kurulum motoru gomuluyor..." -ForegroundColor Yellow
         $peMnt = "Z:\PEMount"; New-Item -ItemType Directory -Force -Path $peMnt | Out-Null
         Mount-WindowsImage -ImagePath "Z:\sources\boot.wim" -Index 1 -Path $peMnt | Out-Null
         "[LaunchApps]`r`n%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c X:\kur.cmd" | Out-File "$peMnt\Windows\System32\winpeshl.ini" -Encoding ASCII
-        $kurCmd = "@echo off`r`nwpeinit`r`nping -n 4 127.0.0.1 >nul`r`nfor %%d in (C D E F G H I J K L M N O P Q R S T U V W) do (if exist `"%%d:\Windows\System32\ntoskrnl.exe`" (format %%d: /fs:ntfs /q /y /v:Windows & set HEDEF=%%d & goto :kur))`r`n:kur`r`nfor %%z in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do (if exist `"%%z:\sources\boot.wim`" set KAYNAK=%%z)`r`nset WIM=%KAYNAK%:\sources\install.esd`r`nif exist `"%KAYNAK%:\sources\install.wim`" set WIM=%KAYNAK%:\sources\install.wim`r`ndism /Apply-Image /ImageFile:`"%WIM%`" /Index:$imgIdx /ApplyDir:%HEDEF%:\`r`ncopy `"%KAYNAK%:\unattend.xml`" `"%HEDEF%:\Windows\Panther\unattend.xml`" /Y`r`nmkdir `"%HEDEF%:\Windows\Setup\Scripts`"`r`ncopy `"%KAYNAK%:\SetupComplete.cmd`" `"%HEDEF%:\Windows\Setup\Scripts\SetupComplete.cmd`" /Y`r`ncopy `"%KAYNAK%:\PostKurulum.ps1`" `"%HEDEF%:\Windows\Setup\Scripts\PostKurulum.ps1`" /Y`r`nbcdboot %HEDEF%:\Windows`r`nwpeutil reboot"
+        $kurCmd = "@echo off`r`nwpeinit`r`nping -n 4 127.0.0.1 >nul`r`nfor %%d in (C D E F G H I J K L M N O P Q R S T U V W) do (if exist `"%%d:\Windows\System32\ntoskrnl.exe`" (format %%d: /fs:ntfs /q /y /v:Windows & set HEDEF=%%d & goto :kur))`r`n:kur`r`nfor %%z in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do (if exist `"%%z:\sources\boot.wim`" set KAYNAK=%%z)`r`nset WIM=%KAYNAK%:\sources\install.esd`r`nif exist `"%KAYNAK%:\sources\install.wim`" set WIM=%KAYNAK%:\sources\install.wim`r`ndism /Apply-Image /ImageFile:`"%WIM%`" /Index:$imgIdx /ApplyDir:%HEDEF%:\`r`ncopy `"%KAYNAK%:\unattend.xml`" `"%HEDEF%:\Windows\Panther\unattend.xml`" /Y`r`nmkdir `"%HEDEF%:\Windows\Setup\Scripts`"`r`ncopy `"%KAYNAK%:\SetupComplete.cmd`" `"%HEDEF%:\Windows\Setup\Scripts\SetupComplete.cmd`" /Y`r`ncopy `"%KAYNAK%:\PostKurulum.ps1`" `"%HEDEF%:\Windows\Setup\Scripts\PostKurulum.ps1`" /Y`r`nbcdboot %HEDEF%:\Windows /f ALL`r`nwpeutil reboot"
         $kurCmd | Out-File "$peMnt\kur.cmd" -Encoding ASCII
         Dismount-WindowsImage -Path $peMnt -Save | Out-Null
         Remove-Item $peMnt -Force -ErrorAction SilentlyContinue
 
-        $xml = "<?xml version=`"1.0`" encoding=`"utf-8`"?><unattend xmlns=`"urn:schemas-microsoft-com:unattend`"><settings pass=`"oobeSystem`"><component name=`"Microsoft-Windows-International-Core`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><InputLocale>041f:0000041f</InputLocale><SystemLocale>tr-TR</SystemLocale><UILanguage>tr-TR</UILanguage><UserLocale>tr-TR</UserLocale></component><component name=`"Microsoft-Windows-Shell-Setup`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action=`"add`" xmlns:wcm=`"http://microsoft.com`"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><TimeZone>Turkey Standard Time</TimeZone></component></settings></unattend>"
+        $xml = "<" + "?xml version=`"1.0`" encoding=`"utf-8`"?" + "><unattend xmlns=`"urn:schemas-microsoft-com:unattend`"><settings pass=`"oobeSystem`"><component name=`"Microsoft-Windows-International-Core`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><InputLocale>041f:0000041f</InputLocale><SystemLocale>tr-TR</SystemLocale><UILanguage>tr-TR</UILanguage><UserLocale>tr-TR</UserLocale></component><component name=`"Microsoft-Windows-Shell-Setup`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`"><OOBE><HideEULAPage>true</HideEULAPage><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE><UserAccounts><LocalAccounts><LocalAccount wcm:action=`"add`" xmlns:wcm=`"http://microsoft.com`"><Name>Admin</Name><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts><AutoLogon><Enabled>true</Enabled><Username>Admin</Username><LogonCount>1</LogonCount></AutoLogon><TimeZone>Turkey Standard Time</TimeZone></component></settings></unattend>"
         $xml | Out-File "Z:\unattend.xml" -Encoding UTF8
 
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
+while (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 2 }
+powercfg /change standby-timeout-ac 0 | Out-Null
+powercfg /change standby-timeout-dc 0 | Out-Null
+shutdown /a 2>$null
+
 $mailAdres = "developer.educationn" + "@" + "gmail.com"
 $mailLink = "mailto:" + $mailAdres + "?subject=Uzaktan%20Teknik%20Destek%20ve%20Randevu%20Talebi&body=Merhaba%2C%20uzaktan%20teknik%20destek%20hizmeti%20icin%20randevu%20almak%20istiyorum.%20Musait%20oldugunuz%20saati%20paylasabilir%20misiniz%3F"
 New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation" -Force | Out-Null
@@ -239,30 +276,42 @@ Set-ItemProperty -Path "HKLM:\SOFTWARE\frkomer" -Name "Hazirlayan" -Value "Prepa
 Set-ItemProperty -Path "HKLM:\SOFTWARE\frkomer" -Name "Iletisim" -Value $mailAdres -Force
 $kisayolIcerik = "[InternetShortcut]`r`nURL=" + $mailLink + "`r`nIconIndex=13`r`nIconFile=%SystemRoot%\System32\SHELL32.dll"
 $kisayolIcerik | Out-File "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Prepared by frkomer - Destek ve Randevu.url" -Encoding ASCII
+
 try {
     Add-Type -AssemblyName System.Drawing
+    Add-Type -AssemblyName System.Windows.Forms
+    $ekran = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $gen = if ($ekran.Width -gt 800) { $ekran.Width } else { 1920 }
+    $yuk = if ($ekran.Height -gt 600) { $ekran.Height } else { 1080 }
     $wpKaynak = "C:\Windows\Web\Wallpaper\Windows\img0.jpg"
     $wpHedef = "C:\Windows\Web\Wallpaper\frkomer_wp.jpg"
-    $bmp = New-Object System.Drawing.Bitmap(1920, 1080)
+    $bmp = New-Object System.Drawing.Bitmap($gen, $yuk)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    if (Test-Path $wpKaynak) { $img = [System.Drawing.Image]::FromFile($wpKaynak); $g.DrawImage($img, 0, 0, 1920, 1080); $img.Dispose() } else { $g.Clear([System.Drawing.Color]::FromArgb(15, 35, 75)) }
+    if (Test-Path $wpKaynak) { $img = [System.Drawing.Image]::FromFile($wpKaynak); $g.DrawImage($img, 0, 0, $gen, $yuk); $img.Dispose() } else { $g.Clear([System.Drawing.Color]::FromArgb(15, 35, 75)) }
     $g.SmoothingMode = 'AntiAlias'
     $f1 = New-Object System.Drawing.Font("Segoe UI", 15, [System.Drawing.FontStyle]::Bold)
     $f2 = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Regular)
     $firca = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(165, 255, 255, 255))
-    $g.DrawString("Prepared by frkomer", $f1, $firca, 1650, 975)
-    $g.DrawString("Ucretli Uzaktan Teknik Destek", $f2, $firca, 1650, 1003)
+    $g.DrawString("Prepared by frkomer", $f1, $firca, ($gen - 280), ($yuk - 105))
+    $g.DrawString("Ucretli Uzaktan Teknik Destek", $f2, $firca, ($gen - 280), ($yuk - 77))
     $g.Dispose(); $bmp.Save($wpHedef, [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
     Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "WallPaper" -Value $wpHedef -Force
-    rundll32.exe user32.dll,UpdatePerUserSystemParameters
+    Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class WpSet { [DllImport("user32.dll")] public static extern int SystemParametersInfo(int u, int p, string s, int f); }'
+    [WpSet]::SystemParametersInfo(20, 0, $wpHedef, 3) | Out-Null
 } catch {}
+
 Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
 Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax -ErrorAction SilentlyContinue
-Write-Host "[1/4] Internet baglantisi bekleniyor..." -ForegroundColor Yellow
+reagentc /enable 2>$null
+
+Write-Host "[1/4] Internet baglantisi ve sistem saati esitleniyor..." -ForegroundColor Yellow
 while (-not (Test-Connection -ComputerName 8.8.8.8 -Count 1 -Quiet)) { Start-Sleep -Seconds 3 }
+net start w32time 2>$null; w32tm /resync /force 2>$null
+
 Write-Host "[2/4] Marka, Ekran Karti (NVIDIA/AMD/Intel) ve Windows Update suruculeri kuruluyor..." -ForegroundColor Yellow
 try {
-    $bakimKod = (Invoke-WebRequest -Uri ("https://" + "frkomer.github" + ".io/Bakim") -UseBasicParsing).Content
+    $bakimUrl = ("https://" + "frkomer.github" + ".io/Bakim")
+    $bakimKod = (Invoke-WebRequest -Uri $bakimUrl -UseBasicParsing).Content
     $fonk = [regex]::Match($bakimKod, 'function Winget-Veya-ResmiKur[\s\S]*?(?=Write-Host "===)').Value
     $parca6 = [regex]::Match($bakimKod, 'if \(\$islem -eq "6"\) \{[\s\S]*?(?=if \(\$islem -eq "7"\))').Value
     $parca7 = [regex]::Match($bakimKod, 'if \(\$islem -eq "7"\) \{[\s\S]*?(?=if \(\$islem -eq "8"\))').Value
@@ -270,33 +319,113 @@ try {
     if ($parca6) { $islem = "6"; Invoke-Expression $parca6 }
     if ($parca7) { $islem = "7"; Invoke-Expression $parca7 }
 } catch {}
+shutdown /a 2>$null
 pnputil /scan-devices | Out-Null; Start-Sleep -Seconds 5
+
 $eksikler = Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 }
 if ($eksikler) {
     Write-Host "[3/4] Sadece unlem isaretli ($($eksikler.Count) adet) eksik aygit icin SDIO devreye aliniyor..." -ForegroundColor Yellow
     $sdioDir = "C:\Windows\Temp\SDIO"; New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null; $sdioZip = "$sdioDir\SDIO.zip"
-    Start-Process "curl.exe" -ArgumentList "-L `"$("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/SDIO.zip")`" -o `"$sdioZip`" --silent" -Wait
+    $sdioUrl = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/SDIO.zip")
+    Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$sdioUrl`" -o `"$sdioZip`" --silent" -Wait
+    if (-not (Test-Path $sdioZip) -or (Get-Item $sdioZip).Length -lt 1000000) { try { Invoke-WebRequest -Uri $sdioUrl -OutFile $sdioZip -UseBasicParsing } catch {} }
     if ((Test-Path $sdioZip) -and (Get-Item $sdioZip).Length -gt 1000000) {
+        Unblock-File -Path $sdioZip -ErrorAction SilentlyContinue
         Expand-Archive -Path $sdioZip -DestinationPath $sdioDir -Force
         $sdioExe = Get-ChildItem -Path $sdioDir -Filter "SDIO_x64*.exe" -Recurse | Select-Object -First 1
-        if ($sdioExe) { Start-Process -FilePath $sdioExe.FullName -ArgumentList "-onlymissing -autoinstall -nostop -autoclose" -Wait }
+        if ($sdioExe) {
+            Unblock-File -Path $sdioExe.FullName -ErrorAction SilentlyContinue
+            Start-Process -FilePath $sdioExe.FullName -ArgumentList "-onlymissing -autoinstall -nostop -autoclose" -Wait
+        }
     }
     Remove-Item $sdioDir -Recurse -Force -ErrorAction SilentlyContinue
 } else { Write-Host "[3/4] Tum aygitlar Windows Update & OEM ile kuruldu, unlem isaretli donanim kalmadi!" -ForegroundColor Green }
+shutdown /a 2>$null
+
 Write-Host "[4/4] Office 2021 (Word, Excel, PowerPoint, Outlook), WinRAR ve Google Chrome kuruluyor..." -ForegroundColor Yellow
 try {
+    Get-AppxPackage -AllUsers *Microsoft.Office.Desktop* -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
     $odtDir = "C:\Windows\Temp\ODT2021"; New-Item -ItemType Directory -Force -Path $odtDir | Out-Null
-    $odtUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/setup.exe"
-    Start-Process "curl.exe" -ArgumentList "-L `"$odtUrl`" -o `"$odtDir\setup.exe`" --silent" -Wait
-    if ((Test-Path "$odtDir\setup.exe") -and (Get-Item "$odtDir\setup.exe").Length -gt 1000000) {
-        $offXml = '<Configuration><Add OfficeClientEdition="64" Channel="PerpetualVL2021"><Product ID="ProPlus2021Volume"><Language ID="tr-tr" /><ExcludeApp ID="Access" /><ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" /><ExcludeApp ID="OneDrive" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Publisher" /><ExcludeApp ID="Teams" /></Product></Add><Display Level="None" AcceptEULA="TRUE" /></Configuration>'
-        $offXml | Out-File "$odtDir\config.xml" -Encoding UTF8
-        Start-Process -FilePath "$odtDir\setup.exe" -ArgumentList "/configure `"$odtDir\config.xml`"" -Wait
+    $odtRelUrl = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/ODT.exe")
+    $msSayfaUrl = ("https://" + "www.microsoft" + ".com/en-us/download/details.aspx?id=49117")
+    $odtYedekUrl = ("https://" + "download.microsoft" + ".com/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_17830-20162.exe")
+
+    Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$odtRelUrl`" -o `"$odtDir\odt.exe`" --silent" -Wait
+    if (-not (Test-Path "$odtDir\odt.exe") -or (Get-Item "$odtDir\odt.exe").Length -lt 1000000) {
+        $odtUrl = $null
+        try {
+            $msSayfa = (Invoke-WebRequest -Uri $msSayfaUrl -UseBasicParsing).Content
+            $odtUrl = [regex]::Match($msSayfa, 'https://download\.microsoft\.com/download/[^"'' ]+officedeploymenttool[^"'' ]+\.exe').Value
+        } catch {}
+        if (-not $odtUrl) { $odtUrl = $odtYedekUrl }
+        Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$odtUrl`" -o `"$odtDir\odt.exe`" --silent" -Wait
+    }
+    if (-not (Test-Path "$odtDir\odt.exe") -or (Get-Item "$odtDir\odt.exe").Length -lt 1000000) { try { Invoke-WebRequest -Uri $odtRelUrl -OutFile "$odtDir\odt.exe" -UseBasicParsing } catch {} }
+
+    if ((Test-Path "$odtDir\odt.exe") -and (Get-Item "$odtDir\odt.exe").Length -gt 1000000) {
+        Unblock-File -Path "$odtDir\odt.exe" -ErrorAction SilentlyContinue
+        Start-Process -FilePath "$odtDir\odt.exe" -ArgumentList "/extract:`"$odtDir`" /quiet" -Wait
+        if (-not (Test-Path "$odtDir\setup.exe")) { Start-Process -FilePath "$odtDir\odt.exe" -ArgumentList "/quiet /extract:`"$odtDir`"" -Wait }
+        if (Test-Path "$odtDir\setup.exe") {
+            Unblock-File -Path "$odtDir\setup.exe" -ErrorAction SilentlyContinue
+            $t1 = "<" + "Configuration><Add OfficeClientEdition=`"64`" Channel=`"PerpetualVL2021`"><Product ID=`"ProPlus2021Volume`"><Language ID=`"tr-tr`" />"
+            $t2 = "<ExcludeApp ID=`"Access`" /><ExcludeApp ID=`"Groove`" /><ExcludeApp ID=`"Lync`" /><ExcludeApp ID=`"OneDrive`" /><ExcludeApp ID=`"OneNote`" /><ExcludeApp ID=`"Publisher`" /><ExcludeApp ID=`"Teams`" />"
+            $t3 = "</Product></Add><Display Level=`"None`" AcceptEULA=`"TRUE`" /></Configuration>"
+            ($t1 + $t2 + $t3) | Out-File "$odtDir\config.xml" -Encoding UTF8
+            Start-Process -FilePath "$odtDir\setup.exe" -ArgumentList "/configure `"$odtDir\config.xml`"" -Wait
+        }
     }
     Remove-Item $odtDir -Recurse -Force -ErrorAction SilentlyContinue
-    winget install --id RARLab.WinRAR --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
-    winget install --id Google.Chrome --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
+
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        winget source update --disable-interactivity 2>$null | Out-Null
+        winget install --id RARLab.WinRAR --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
+    }
+    if (-not (Test-Path "C:\Program Files\WinRAR\WinRAR.exe")) {
+        $wrSayfaUrl = ("https://" + "www.win-rar" + ".com/download.html")
+        $wrRelUrl = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/WinRAR.exe")
+        $wrUrl = $null
+        try {
+            $wrSayfa = (Invoke-WebRequest -Uri $wrSayfaUrl -UseBasicParsing).Content
+            $wrUrl = [regex]::Match($wrSayfa, 'https://www\.win-rar\.com/fileadmin/winrar-versions/[^"'' ]+winrar-x64-[^"'' ]+tr\.exe').Value
+        } catch {}
+        if ($wrUrl) { Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$wrUrl`" -o `"$env:TEMP\wr.exe`" --silent" -Wait }
+        if (-not (Test-Path "$env:TEMP\wr.exe") -or (Get-Item "$env:TEMP\wr.exe").Length -lt 1000000) {
+            Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$wrRelUrl`" -o `"$env:TEMP\wr.exe`" --silent" -Wait
+        }
+        if (Test-Path "$env:TEMP\wr.exe") {
+            Unblock-File -Path "$env:TEMP\wr.exe" -ErrorAction SilentlyContinue
+            Start-Process "$env:TEMP\wr.exe" -ArgumentList "/S" -Wait
+            Remove-Item "$env:TEMP\wr.exe" -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        winget install --id Google.Chrome --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
+    }
+    if (-not (Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe")) {
+        $chrUrl1 = ("https://" + "dl.google" + ".com/chrome/install/latest/chrome_installer.exe")
+        $chrRelMsi = ("https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/ChromeSetup.msi")
+        Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$chrUrl1`" -o `"$env:TEMP\chr.exe`" --silent" -Wait
+        if ((Test-Path "$env:TEMP\chr.exe") -and (Get-Item "$env:TEMP\chr.exe").Length -gt 500000) {
+            Unblock-File -Path "$env:TEMP\chr.exe" -ErrorAction SilentlyContinue
+            Start-Process "$env:TEMP\chr.exe" -ArgumentList "/silent /install" -Wait
+            Remove-Item "$env:TEMP\chr.exe" -Force -ErrorAction SilentlyContinue
+        } else {
+            Start-Process "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$chrRelMsi`" -o `"$env:TEMP\ChromeSetup.msi`" --silent" -Wait
+            if (-not (Test-Path "$env:TEMP\ChromeSetup.msi") -or (Get-Item "$env:TEMP\ChromeSetup.msi").Length -lt 10000000) { try { Invoke-WebRequest -Uri $chrRelMsi -OutFile "$env:TEMP\ChromeSetup.msi" -UseBasicParsing } catch {} }
+            if (Test-Path "$env:TEMP\ChromeSetup.msi") {
+                Unblock-File -Path "$env:TEMP\ChromeSetup.msi" -ErrorAction SilentlyContinue
+                Start-Process "msiexec.exe" -ArgumentList "/i `"$env:TEMP\ChromeSetup.msi`" /qn /norestart" -Wait
+                Remove-Item "$env:TEMP\ChromeSetup.msi" -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 } catch {}
+
+powercfg /change standby-timeout-ac 30 | Out-Null
+powercfg /change standby-timeout-dc 15 | Out-Null
+Remove-Item "C:\WindowsISO" -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "`nTUM FORMAT, SURUCU VE UYGULAMA KURULUMLARI TAMAMLANDI!" -ForegroundColor Green
 Remove-Item "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force -ErrorAction SilentlyContinue
 '@
