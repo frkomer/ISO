@@ -201,6 +201,12 @@ if ($sec -eq "3") {
 
         $winScripts = "C:\Windows\Setup\Scripts"
         New-Item -ItemType Directory -Force -Path $winScripts | Out-Null
+            New-Item -ItemType Directory -Force -Path "$winScripts\NetDrv", "$winScripts\WiFi" | Out-Null
+        Get-WindowsDriver -Online | Where-Object { $_.ClassName -eq "Net" } | ForEach-Object { Copy-Item (Split-Path $_.OriginalFileName) "$winScripts\NetDrv\" -Recurse -Force -ErrorAction SilentlyContinue }
+        netsh wlan export profile folder="$winScripts\WiFi" key=clear 2>$null | Out-Null
+        Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq "Up" -and $_.IPv4Address.PrefixOrigin -eq "Manual" } | ForEach-Object {
+            [PSCustomObject]@{ Alias=$_.InterfaceAlias; IP=$_.IPv4Address.IPAddress; Prefix=$_.IPv4Address.PrefixLength; GW=$_.IPv4DefaultGateway.NextHop; DNS=$_.DNSServer.ServerAddresses } | ConvertTo-Json | Out-File "$winScripts\WiFi\static_ip.json" -Encoding UTF8
+        }
         $wsusDir = "C:\Users\Default\AppData\Local\Microsoft\Windows\WSUS"
         New-Item -ItemType Directory -Force -Path $wsusDir | Out-Null
         "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1" | Out-File "$winScripts\SetupComplete.cmd" -Encoding ASCII
@@ -211,6 +217,30 @@ Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -F
 if (Test-Path "C:\Windows\Temp\PostKurulum.done") { exit }
 New-Item -ItemType File -Path "C:\Windows\Temp\PostKurulum.done" -Force | Out-Null
 while (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 2 }
+            if (-not (Test-Connection -ComputerName 8.8.8.8 -Count 1 -Quiet -ErrorAction SilentlyContinue)) {
+    if (Test-Path "C:\Windows\Setup\Scripts\NetDrv") {
+        pnputil.exe /add-driver "C:\Windows\Setup\Scripts\NetDrv\*.inf" /subdirs /install 2>$null | Out-Null
+        Start-Sleep -Seconds 5
+    }
+    if (Test-Path "C:\Windows\Setup\Scripts\WiFi\static_ip.json") {
+        try {
+            $sip = Get-Content "C:\Windows\Setup\Scripts\WiFi\static_ip.json" -Raw | ConvertFrom-Json
+            New-NetIPAddress -InterfaceAlias $sip.Alias -IPAddress $sip.IP -PrefixLength $sip.Prefix -DefaultGateway $sip.GW -ErrorAction SilentlyContinue | Out-Null
+            if ($sip.DNS) { Set-DnsClientServerAddress -InterfaceAlias $sip.Alias -ServerAddresses $sip.DNS -ErrorAction SilentlyContinue | Out-Null }
+        } catch {}
+    }
+    if (Test-Path "C:\Windows\Setup\Scripts\WiFi\*.xml") {
+        Get-ChildItem "C:\Windows\Setup\Scripts\WiFi\*.xml" | ForEach-Object { netsh wlan add profile filename="$($_.FullName)" user=all 2>$null | Out-Null }
+        foreach ($xml in (Get-ChildItem "C:\Windows\Setup\Scripts\WiFi\*.xml")) {
+            $ad = ([xml](Get-Content $xml.FullName)).WLANProfile.name
+            if ($ad) { netsh wlan connect name="$ad" 2>$null | Out-Null }
+        }
+        for ($w = 0; $w -lt 22; $w++) {
+            if (Test-Connection -ComputerName 8.8.8.8 -Count 1 -Quiet -ErrorAction SilentlyContinue) { break }
+            Start-Sleep -Seconds 2
+        }
+    }
+}
 powercfg /change standby-timeout-ac 0 | Out-Null
 powercfg /change standby-timeout-dc 0 | Out-Null
 shutdown /a 2>$null
