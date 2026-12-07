@@ -75,17 +75,17 @@ if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
         Write-Host ""
     } else {
         Write-Host "WARNING: Direct API link blocked! Checking local ISO / Yerel ISO kontrol ediliyor..." -ForegroundColor Yellow
-        $yerel = Get-ChildItem -Path $HedefKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4000000000 } | Select-Object -First 1
+        $yerel = Get-ChildItem -Path $HedefKlasor -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 3000000000 } | Select-Object -First 1
         if ($yerel) { return $yerel.FullName }
     }
 
-    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4000000000) {
+    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
         return $isoTamYol
     }
     Write-Host "ERROR: ISO indirilemedi! Internet baglantinizi kontrol edip tekrar deneyin." -ForegroundColor Red
     return $null
 }
-
+}
 Write-Host "=== WINDOWS ISO, UPGRADE & CLEAN FORMAT / ISO, YUKSELTME & TEMIZ FORMAT ===" -ForegroundColor Cyan
 Write-Host "1 - Download Official Windows ISO      (Resmi Windows 10/11 ISO indir)" -ForegroundColor Yellow
 Write-Host "2 - In-Place Upgrade / Repair Windows  (USB'siz dosya silmeden yukselt/onar)" -ForegroundColor Yellow
@@ -152,7 +152,7 @@ if ($sec -eq "3") {
     $fSec = Read-Host "Select / Secin (1 veya 2)"
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu (orn: C:\WindowsISO\Win11_tr-TR_x64.iso)").Trim('"') }
 
-    if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 4000000000) {
+    if ($isoYol -and (Test-Path $isoYol) -and (Get-Item $isoYol).Length -gt 3000000000) {
         Get-Partition -DriveLetter Z -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
         Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax -ErrorAction SilentlyContinue
 
