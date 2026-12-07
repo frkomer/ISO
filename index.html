@@ -196,13 +196,15 @@ if ($sec -eq "3") {
         $x2 = '<' + 'component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">' + '<' + 'InputLocale>' + $klavye + '<' + '/InputLocale>' + '<' + 'SystemLocale>' + $sysDil + '<' + '/SystemLocale>' + '<' + 'UILanguage>' + $sysDil + '<' + '/UILanguage>' + '<' + 'UserLocale>' + $sysDil + '<' + '/UserLocale>' + '<' + '/component>'
         $x3 = '<' + 'component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">' + '<' + 'OOBE>' + '<' + 'HideEULAPage>true<' + '/HideEULAPage>' + '<' + 'HideOEMRegistrationScreen>true<' + '/HideOEMRegistrationScreen>' + '<' + 'HideOnlineAccountScreens>true<' + '/HideOnlineAccountScreens>' + '<' + 'HideWirelessSetupInOOBE>true<' + '/HideWirelessSetupInOOBE>' + '<' + 'ProtectYourPC>3<' + '/ProtectYourPC>' + '<' + '/OOBE>'
         $x4 = '<' + 'UserAccounts>' + '<' + 'LocalAccounts>' + '<' + 'LocalAccount wcm:action="add" xmlns:wcm="' + $wcmNs + '">' + '<' + 'Name>Admin<' + '/Name>' + '<' + 'Group>Administrators<' + '/Group>' + '<' + 'Password>' + '<' + 'Value><' + '/Value>' + '<' + 'PlainText>true<' + '/PlainText>' + '<' + '/Password>' + '<' + '/LocalAccount>' + '<' + '/LocalAccounts>' + '<' + '/UserAccounts>'
-        $x5 = '<' + 'AutoLogon>' + '<' + 'Enabled>true<' + '/Enabled>' + '<' + 'Username>Admin<' + '/Username>' + '<' + 'LogonCount>1<' + '/LogonCount>' + '<' + '/AutoLogon>' + '<' + 'FirstLogonCommands>' + '<' + 'SynchronousCommand wcm:action="add" xmlns:wcm="' + $wcmNs + '">' + '<' + 'Order>1<' + '/Order>' + '<' + 'CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\WinSetup\PostKurulum.ps1<' + '/CommandLine>' + '<' + '/SynchronousCommand>' + '<' + '/FirstLogonCommands>' + '<' + '/component>' + '<' + '/settings>' + '<' + '/unattend>'
+        $x5 = '<' + 'AutoLogon>' + '<' + 'Enabled>true<' + '/Enabled>' + '<' + 'Username>Admin<' + '/Username>' + '<' + 'LogonCount>1<' + '/LogonCount>' + '<' + '/AutoLogon>' + '<' + 'FirstLogonCommands>' + '<' + 'SynchronousCommand wcm:action="add" xmlns:wcm="' + $wcmNs + '">' + '<' + 'Order>1<' + '/Order>' + '<' + 'CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1<' + '/CommandLine>' + '<' + '/SynchronousCommand>' + '<' + '/FirstLogonCommands>' + '<' + '/component>' + '<' + '/settings>' + '<' + '/unattend>'
         ($x1 + $x2 + $x3 + $x4 + $x5) | Out-File "$setupDir\unattend.xml" -Encoding UTF8
 
+        $winScripts = "C:\Windows\Setup\Scripts"
+        New-Item -ItemType Directory -Force -Path $winScripts | Out-Null
         $wsusDir = "C:\Users\Default\AppData\Local\Microsoft\Windows\WSUS"
         New-Item -ItemType Directory -Force -Path $wsusDir | Out-Null
-        "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\WinSetup\PostKurulum.ps1" | Out-File "$setupDir\PostKurulum.cmd" -Encoding ASCII
-        "[SetupConfig]`r`nUnattend=$setupDir\unattend.xml`r`nPostOOBE=$setupDir\PostKurulum.cmd" | Out-File "$wsusDir\SetupConfig.ini" -Encoding ASCII
+        "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostKurulum.ps1" | Out-File "$winScripts\SetupComplete.cmd" -Encoding ASCII
+        "[SetupConfig]`r`nUnattend=$setupDir\unattend.xml`r`nPostOOBE=$winScripts\SetupComplete.cmd" | Out-File "$wsusDir\SetupConfig.ini" -Encoding ASCII
        
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
@@ -378,6 +380,7 @@ Start-Process -FilePath "cmd.exe" -ArgumentList '/c timeout /t 5 /nobreak >nul &
 Write-Host "`nTUM FORMAT, SURUCU VE UYGULAMA KURULUMLARI TAMAMLANDI!" -ForegroundColor Green
 '@
         $postPs1 | Out-File "$setupDir\PostKurulum.ps1" -Encoding UTF8
+                Copy-Item "$setupDir\PostKurulum.ps1" "C:\Windows\Setup\Scripts\PostKurulum.ps1" -Force
 
         Write-Host "[3/3] Microsoft Resmi Kurulum Altyapisi (Tam Otomatik) baslatiliyor..." -ForegroundColor Green
         $btKlasor = "C:\" + [char]36 + "WINDOWS.~BT"
