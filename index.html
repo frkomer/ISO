@@ -41,27 +41,24 @@ function Resmi-Iso-Indir {
 if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
         Unblock-File -Path $fidoScript -ErrorAction SilentlyContinue
         $fidoDil = if ($sysDil -like "tr*") { "Turkish" } else { "English" }
-        $fidoIcerik = (Get-Content $fidoScript -Raw) -replace 'Mozilla/5\.0[^"''`]+', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'
-        $fidoIcerik | Set-Content $fidoScript -Encoding UTF8
         $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $fidoDil -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
     }
     if (-not $isoLink -or $isoLink -notlike "http*") {
         Write-Host "[1/2-Yedek] Microsoft Resmi Dagitim Sunucusundan (Bot Korumasiz) en guncel imaj aliniyor..." -ForegroundColor Cyan
-        $cabUrl = if ($winVer -eq "Windows 11") { "https://" + "go.microsoft" + ".com/fwlink/?LinkId=2156292" } else { "https://" + "go.microsoft" + ".com/fwlink/?LinkId=841361" }
-        $cabDosya = "$isoDir\products.cab"; $cabKlasor = "$isoDir\cab_out"
-        New-Item -ItemType Directory -Force -Path $cabKlasor | Out-Null
-        & curl.exe -L --ssl-no-revoke -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" $cabUrl -o $cabDosya --silent
-        if ((Test-Path $cabDosya) -and (Get-Item $cabDosya).Length -gt 10000) {
-            expand.exe $cabDosya -F:* $cabKlasor | Out-Null
-            $xmlDosya = Get-ChildItem -Path $cabKlasor -Filter "*.xml" | Select-Object -First 1
-            if ($xmlDosya) {
-                [xml]$xmlVeri = Get-Content $xmlDosya.FullName
+        try {
+            $uupAra = if ($winVer -eq "Windows 11") { "Windows%2011" } else { "Windows%2010" }
+            $uupListe = Invoke-RestMethod -Uri ("https://" + "api.uupdump" + ".net/listid.php?search=$uupAra") -TimeoutSec 20
+            $sonId = ($uupListe.response.builds.PSObject.Properties.Value | Where-Object { $_.arch -eq "amd64" -and $_.title -notmatch "Server|Insider|Preview" } | Select-Object -First 1).uuid
+            if ($sonId) {
                 $dilKod = if ($sysDil -like "tr*") { "tr-tr" } else { "en-us" }
-                $esdNode = $xmlVeri.SelectNodes("//File") | Where-Object { $_.Architecture -eq "x64" -and $_.LanguageCode -eq $dilKod -and $_.Edition -match "Professional|Core" -and $_.FilePath -like "*.esd" } | Select-Object -First 1
-                if (-not $esdNode) { $esdNode = $xmlVeri.SelectNodes("//File") | Where-Object { $_.Architecture -eq "x64" -and $_.LanguageCode -eq $dilKod -and $_.FilePath -like "*.esd" } | Select-Object -First 1 }
-                if ($esdNode) { $isoLink = $esdNode.FilePath }
+                $uupDosyalar = Invoke-RestMethod -Uri ("https://" + "api.uupdump" + ".net/get.php?id=$sonId&lang=$dilKod&edition=professional") -TimeoutSec 20
+                $uupList = $uupDosyalar.response.files.PSObject.Properties.Value
+                $esdKayit = $uupList | Where-Object { $_.url -like "http*" -and $_.sha1 -and [int64]$_.size -gt 2000000000 } | Sort-Object { [int64]$_.size } -Descending | Select-Object -First 1
+                if (-not $esdKayit) { $esdKayit = $uupList | Where-Object { $_.url -like "http*" } | Sort-Object { [int64]$_.size } -Descending | Select-Object -First 1 }
+                if ($esdKayit) { $isoLink = $esdKayit.url }
             }
-        }
+        } catch {}
+    }
         Remove-Item -Path $cabDosya, $cabKlasor -Recurse -Force -ErrorAction SilentlyContinue
     }
     
@@ -460,7 +457,7 @@ Write-Host "`nTUM FORMAT, SURUCU VE UYGULAMA KURULUMLARI TAMAMLANDI!" -Foregroun
         }
         Yesil-Cubuk "[KURULUM] Yeniden Baslatiliyor" 100
         Write-Host ""
-    } else { Write-Host "ERROR: Valid ISO (>4GB) not found! / HATA: Gecerli ISO bulunamadi!" -ForegroundColor Red }
+    } else { Write-Host "ERROR: Valid ISO (>3GB) not found! / HATA: Gecerli ISO bulunamadi!" -ForegroundColor Red }
 }
 # --- 2D SONU ---
 if ($sec -eq "4") {
