@@ -169,14 +169,19 @@ if ($sec -eq "3") {
 if ($imzaByte -eq "77,83,87,73,77") {
     Write-Host "[2/3] Resmi Microsoft ESD imaji kurulum alanina donusturuluyor..." -ForegroundColor Yellow
     New-Item -ItemType Directory -Force -Path "$setupDir\sources" | Out-Null
-    Move-Item -Path $isoYol -Destination "$setupDir\sources\install.esd" -Force
-    $bootIndeks = (Get-WindowsImage -ImagePath "$setupDir\sources\install.esd" | Where-Object { $_.ImageName -match "Setup" } | Select-Object -First 1).ImageIndex
-    if (-not $bootIndeks) { $bootIndeks = 1 }
     $bootTmp = "$setupDir\boot_tmp"; New-Item -ItemType Directory -Force -Path $bootTmp | Out-Null
-    dism.exe /Apply-Image /ImageFile:"$setupDir\sources\install.esd" /Index:$bootIndeks /ApplyDir:$bootTmp /Quiet
+    & dism.exe /Apply-Image /ImageFile:"$isoYol" /Index:1 /ApplyDir:"$bootTmp" /Quiet
     Copy-Item -Path "$bootTmp\setup.exe" -Destination "$setupDir\setup.exe" -Force -ErrorAction SilentlyContinue
     Copy-Item -Path "$bootTmp\sources\*" -Destination "$setupDir\sources\" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $bootTmp -Recurse -Force -ErrorAction SilentlyContinue
+    $dismBilgi = & dism.exe /Get-WimInfo /WimFile:"$isoYol" 2>$null
+    $hedefIndeks = 4
+    $sonIndeks = 1
+    foreach ($satir in $dismBilgi) {
+        if ($satir -match ":\s*(\d+)\s*$") { $sonIndeks = [int]$matches[1] }
+        if ($satir -match "Professional|Pro\b") { $hedefIndeks = $sonIndeks; break }
+    }
+    & dism.exe /Export-Image /SourceImageFile:"$isoYol" /SourceIndex:$hedefIndeks /DestinationImageFile:"$setupDir\sources\install.wim" /Compress:fast /CheckIntegrity
 } else {
     $mount = Mount-DiskImage -ImagePath $isoYol -PassThru
     $harf = $null; $deneme = 0
@@ -195,7 +200,7 @@ attrib -r -s -h "$setupDir\*.*" /S /D 2>$null
         $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
         $mevcutSurum = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
         $wimDosya = if (Test-Path "$setupDir\sources\install.esd") { "$setupDir\sources\install.esd" } else { "$setupDir\sources\install.wim" }
-        $tumImajlar = Get-WindowsImage -ImagePath $wimDosya
+        $tumImajlar = try { Get-WindowsImage -ImagePath $wimDosya -ErrorAction Stop } catch { @() }
         $secilenImaj = $null
         if ($oemKey -and $mevcutSurum -like "*CoreSingleLanguage*") {
             $secilenImaj = $tumImajlar | Where-Object { $_.ImageName -like "*Single Language*" } | Select-Object -First 1
