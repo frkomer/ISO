@@ -167,21 +167,62 @@ if ($sec -eq "3") {
 
        $imzaByte = (Get-Content -Path $isoYol -TotalCount 5 -Encoding Byte -ErrorAction SilentlyContinue) -join ","
 if ($imzaByte -eq "77,83,87,73,77") {
-    Write-Host "[2/3] Resmi Microsoft ESD imaji kurulum alanina donusturuluyor..." -ForegroundColor Yellow
+    $decDir = "$isoDir\dec_tool"; New-Item -ItemType Directory -Force -Path $decDir | Out-Null
+    $7zExe = "$decDir\7zr.exe"
+    $relBase = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0"
+    & curl.exe -L --ssl-no-revoke "$relBase/7zr.exe" -o $7zExe --silent
+    if (-not (Test-Path $7zExe) -or (Get-Item $7zExe).Length -lt 100000) { & curl.exe -L --ssl-no-revoke ("https://" + "www.7-zip" + ".org/a/7zr.exe") -o $7zExe --silent }
+
+    # MOTOR 1: esd-decrypter-wimlib (Once kendi GitHub Release deponuz, yedek dis depo)
+    Write-Host "[2/3-Motor 1] esd-decrypter-wimlib ile ISO formatina cozuluyor..." -ForegroundColor Yellow
+    $decZip1 = "$decDir\dec1.7z"
+    & curl.exe -L --ssl-no-revoke "$relBase/esd-decrypter-wimlib.7z" -o $decZip1 --silent
+    if (-not (Test-Path $decZip1) -or (Get-Item $decZip1).Length -lt 100000) { & curl.exe -L --ssl-no-revoke ("https://" + "github" + ".com/abbodi1406/WHD/raw/master/scripts/esd-decrypter-wimlib-66.7z") -o $decZip1 --silent }
+    if ((Test-Path $7zExe) -and (Test-Path $decZip1) -and (Get-Item $decZip1).Length -gt 100000) {
+        & $7zExe x $decZip1 -o"$decDir\m1" -y | Out-Null
+        $cmd1 = Get-ChildItem -Path "$decDir\m1" -Filter "decrypt.cmd" -Recurse | Select-Object -First 1
+        if ($cmd1) {
+            ((Get-Content $cmd1.FullName -Raw) -replace 'set AutoStart=0', 'set AutoStart=1' -replace 'set AutoExit=0', 'set AutoExit=1') | Set-Content $cmd1.FullName -Encoding ASCII
+            Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$($cmd1.FullName)`" `"$isoYol`"" -WorkingDirectory $cmd1.DirectoryName -Wait
+            $yeniIso = Get-ChildItem -Path $cmd1.DirectoryName -Filter "*.iso" | Select-Object -First 1
+            if ($yeniIso) { Remove-Item -Path $isoYol -Force -ErrorAction SilentlyContinue; Move-Item -Path $yeniIso.FullName -Destination $isoYol -Force }
+        }
+    }
+
+    # MOTOR 2: uup-converter-wimlib (Motor 1 basarisiz olursa devreye girer)
+    $imzaAra = (Get-Content -Path $isoYol -TotalCount 5 -Encoding Byte -ErrorAction SilentlyContinue) -join ","
+    if ($imzaAra -eq "77,83,87,73,77") {
+        Write-Host "[2/3-Motor 2] uup-converter-wimlib ile ISO formatina donusturuluyor..." -ForegroundColor Yellow
+        $decZip2 = "$decDir\dec2.7z"
+        & curl.exe -L --ssl-no-revoke "$relBase/uup-converter-wimlib.7z" -o $decZip2 --silent
+        if (-not (Test-Path $decZip2) -or (Get-Item $decZip2).Length -lt 100000) { & curl.exe -L --ssl-no-revoke ("https://" + "github" + ".com/abbodi1406/BatUtil/raw/master/uup-converter-wimlib/uup-converter-wimlib-108.7z") -o $decZip2 --silent }
+        if ((Test-Path $7zExe) -and (Test-Path $decZip2) -and (Get-Item $decZip2).Length -gt 100000) {
+            & $7zExe x $decZip2 -o"$decDir\m2" -y | Out-Null
+            $cmd2 = Get-ChildItem -Path "$decDir\m2" -Filter "convert-UUP.cmd" -Recurse | Select-Object -First 1
+            if ($cmd2) {
+                Move-Item -Path $isoYol -Destination "$($cmd2.DirectoryName)\Windows.esd" -Force
+                ((Get-Content $cmd2.FullName -Raw) -replace 'set AutoStart=0', 'set AutoStart=1' -replace 'set AutoExit=0', 'set AutoExit=1') | Set-Content $cmd2.FullName -Encoding ASCII
+                Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$($cmd2.FullName)`"" -WorkingDirectory $cmd2.DirectoryName -Wait
+                $yeniIso2 = Get-ChildItem -Path $cmd2.DirectoryName -Filter "*.iso" | Select-Object -First 1
+                if ($yeniIso2) { Move-Item -Path $yeniIso2.FullName -Destination $isoYol -Force }
+                elseif (Test-Path "$($cmd2.DirectoryName)\Windows.esd") { Move-Item -Path "$($cmd2.DirectoryName)\Windows.esd" -Destination $isoYol -Force }
+            }
+        }
+    }
+    Remove-Item -Path $decDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# MOTOR 3: Yerlesik DISM veya Standart ISO Mount
+$imzaSon = (Get-Content -Path $isoYol -TotalCount 5 -Encoding Byte -ErrorAction SilentlyContinue) -join ","
+if ($imzaSon -eq "77,83,87,73,77") {
+    Write-Host "[2/3-Motor 3] Yerlesik DISM motoru ile kurulum alanina uygulanıyor..." -ForegroundColor Yellow
     New-Item -ItemType Directory -Force -Path "$setupDir\sources" | Out-Null
     $bootTmp = "$setupDir\boot_tmp"; New-Item -ItemType Directory -Force -Path $bootTmp | Out-Null
     & dism.exe /Apply-Image /ImageFile:"$isoYol" /Index:1 /ApplyDir:"$bootTmp" /Quiet
     Copy-Item -Path "$bootTmp\setup.exe" -Destination "$setupDir\setup.exe" -Force -ErrorAction SilentlyContinue
     Copy-Item -Path "$bootTmp\sources\*" -Destination "$setupDir\sources\" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $bootTmp -Recurse -Force -ErrorAction SilentlyContinue
-    $dismBilgi = & dism.exe /Get-WimInfo /WimFile:"$isoYol" 2>$null
-    $hedefIndeks = 4
-    $sonIndeks = 1
-    foreach ($satir in $dismBilgi) {
-        if ($satir -match ":\s*(\d+)\s*$") { $sonIndeks = [int]$matches[1] }
-        if ($satir -match "Professional|Pro\b") { $hedefIndeks = $sonIndeks; break }
-    }
-    & dism.exe /Export-Image /SourceImageFile:"$isoYol" /SourceIndex:$hedefIndeks /DestinationImageFile:"$setupDir\sources\install.wim" /Compress:fast /CheckIntegrity
+    & dism.exe /Export-Image /SourceImageFile:"$isoYol" /SourceIndex:4 /DestinationImageFile:"$setupDir\sources\install.wim" /Compress:fast /CheckIntegrity
 } else {
     $mount = Mount-DiskImage -ImagePath $isoYol -PassThru
     $harf = $null; $deneme = 0
