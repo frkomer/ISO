@@ -205,8 +205,7 @@ if ($sec -eq "3") {
 
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
-if (Test-Path "C:\Windows\Temp\PostKurulum.lock") { exit }
-New-Item -ItemType File -Path "C:\Windows\Temp\PostKurulum.lock" -Force | Out-Null
+if (Test-Path "C:\Windows\Temp\PostKurulum.done") { exit }
 while (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 2 }
 powercfg /change standby-timeout-ac 0 | Out-Null
 powercfg /change standby-timeout-dc 0 | Out-Null
@@ -261,9 +260,10 @@ try {
     $parca7 = [regex]::Match($bakimKod, 'if \(\$islem -eq "7"\) \{[\s\S]*?(?=if \(\$islem -eq "8"\))').Value
     if ($fonk) { Invoke-Expression $fonk }
     if ($parca6) { $islem = "6"; Invoke-Expression $parca6 }
+    shutdown /a 2>$null
     if ($parca7) { $islem = "7"; Invoke-Expression $parca7 }
+    shutdown /a 2>$null
 } catch {}
-shutdown /a 2>$null
 pnputil /scan-devices | Out-Null; Start-Sleep -Seconds 5
 
 $eksikler = Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 }
@@ -285,9 +285,9 @@ if ($eksikler) {
     Remove-Item $sdioDir -Recurse -Force -ErrorAction SilentlyContinue
 } else { Write-Host "[3/4] Tum aygitlar Windows Update & OEM ile kuruldu, unlem isaretli donanim kalmadi!" -ForegroundColor Green }
 shutdown /a 2>$null
-# --- 2C SONU ---
-Write-Host "[4/4] Office 2021 (Word, Excel, PowerPoint, Outlook), WinRAR ve Google Chrome kuruluyor..." -ForegroundColor Yellow
+            Write-Host "[4/4] Office 2021 (Word, Excel, PowerPoint, Outlook), WinRAR ve Google Chrome kuruluyor..." -ForegroundColor Yellow
 try {
+    Get-Process -Name "OfficeClickToRun" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-AppxPackage -AllUsers *Microsoft.Office.Desktop* -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
     $officeDil = (Get-WinSystemLocale).Name.ToLower()
     $odtDir = "C:\Windows\Temp\ODT2021"; New-Item -ItemType Directory -Force -Path $odtDir | Out-Null
@@ -368,11 +368,12 @@ try {
     }
 } catch {}
 
+New-Item -ItemType File -Path "C:\Windows\Temp\PostKurulum.done" -Force | Out-Null
 powercfg /change standby-timeout-ac 30 | Out-Null
 powercfg /change standby-timeout-dc 15 | Out-Null
 Remove-Item "C:\WindowsISO" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item "C:\WinSetup" -Recurse -Force -ErrorAction SilentlyContinue
 if (Test-Path "C:\Windows.old") { cmd /c "takeown /F C:\Windows.old\* /R /A & icacls C:\Windows.old\*.* /T /grant administrators:F & rmdir /S /Q C:\Windows.old" 2>$null | Out-Null }
+Start-Process -FilePath "cmd.exe" -ArgumentList '/c timeout /t 5 /nobreak >nul & rmdir /S /Q "C:\WinSetup"' -WindowStyle Hidden
 Write-Host "`nTUM FORMAT, SURUCU VE UYGULAMA KURULUMLARI TAMAMLANDI!" -ForegroundColor Green
 '@
         $postPs1 | Out-File "$setupDir\PostKurulum.ps1" -Encoding UTF8
