@@ -46,7 +46,7 @@ function Resmi-Iso-Indir {
             $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
         }
     }
-    }
+    
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
     if ($isoLink -and $isoLink -like "http*") {
