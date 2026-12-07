@@ -58,10 +58,7 @@ if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
                 if ($esdKayit) { $isoLink = $esdKayit.url }
             }
         } catch {}
-    }
-        Remove-Item -Path $cabDosya, $cabKlasor -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    
+       
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
     if ($isoLink -and $isoLink -like "http*") {
