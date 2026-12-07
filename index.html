@@ -38,13 +38,14 @@ function Resmi-Iso-Indir {
         try { Invoke-WebRequest -Uri $fidoUrl2 -OutFile $fidoScript -UseBasicParsing } catch {}
     }
 
-    $isoLink = $null
     if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
         Unblock-File -Path $fidoScript -ErrorAction SilentlyContinue
-        $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $sysDil -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
+        $fidoDil = if ($sysDil -like "tr*") { "Turkish" } else { "English" }
+        $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $fidoDil -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
         if (-not $isoLink -or $isoLink -notlike "http*") {
-            $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang "Turkish" -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
+            $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
         }
+    }
     }
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
