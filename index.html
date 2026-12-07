@@ -201,8 +201,9 @@ if ($sec -eq "3") {
 
         $wsusDir = "C:\Users\Default\AppData\Local\Microsoft\Windows\WSUS"
         New-Item -ItemType Directory -Force -Path $wsusDir | Out-Null
-        "[SetupConfig]`r`nUnattend=$setupDir\unattend.xml" | Out-File "$wsusDir\SetupConfig.ini" -Encoding ASCII
-
+        "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\WinSetup\PostKurulum.ps1" | Out-File "$setupDir\PostKurulum.cmd" -Encoding ASCII
+        "[SetupConfig]`r`nUnattend=$setupDir\unattend.xml`r`nPostOOBE=$setupDir\PostKurulum.cmd" | Out-File "$wsusDir\SetupConfig.ini" -Encoding ASCII
+       
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
 if (Test-Path "C:\Windows\Temp\PostKurulum.done") { exit }
