@@ -152,7 +152,7 @@ if ($sec -eq "3") {
         Read-Host "Press Enter"; return
     }
     Write-Host "1 - Download ISO & Start Clean Install (Musteri sistem dilinde ISO indir ve kur)" -ForegroundColor Yellow
-    Write-Host "2 - Use Existing ISO & Start Clean    (Bilgisayardaki mevcut ISO ile kur)" -ForegroundColor Yellow
+    Write-Host "2 - Use Existing ISO & Start Clean     (Bilgisayardaki mevcut ISO ile kur)" -ForegroundColor Yellow
     $fSec = Read-Host "Select / Secin (1 veya 2)"
     $isoYol = if ($fSec -eq "1") { Resmi-Iso-Indir "C:\WindowsISO" } else { (Read-Host "ISO Path / ISO yolu (orn: C:\WindowsISO\Win11_tr-TR_x64.iso)").Trim('"') }
 
