@@ -30,9 +30,9 @@ function Resmi-Iso-Indir {
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
 
     Write-Host "`n[1/2] Resmi Microsoft sunucu baglantisi kuruluyor..." -ForegroundColor Cyan
-    & curl.exe -L --ssl-no-revoke $fidoUrl1 -o $fidoScript --silent
+    & curl.exe -L --ssl-no-revoke $fidoUrl2 -o $fidoScript --silent
     if (-not (Test-Path $fidoScript) -or (Get-Item $fidoScript).Length -lt 5000) {
-        & curl.exe -L --ssl-no-revoke $fidoUrl2 -o $fidoScript --silent
+        & curl.exe -L --ssl-no-revoke $fidoUrl1 -o $fidoScript --silent
     }
     if (-not (Test-Path $fidoScript) -or (Get-Item $fidoScript).Length -lt 5000) {
         try { Invoke-WebRequest -Uri $fidoUrl2 -OutFile $fidoScript -UseBasicParsing } catch {}
