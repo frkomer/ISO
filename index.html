@@ -38,7 +38,7 @@ function Resmi-Iso-Indir {
         try { Invoke-WebRequest -Uri $fidoUrl2 -OutFile $fidoScript -UseBasicParsing } catch {}
     }
 
-    if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
+if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
         Unblock-File -Path $fidoScript -ErrorAction SilentlyContinue
         $fidoDil = if ($sysDil -like "tr*") { "Turkish" } else { "English" }
         $fidoIcerik = (Get-Content $fidoScript -Raw) -replace 'Mozilla/5\.0[^"''`]+', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'
@@ -46,21 +46,23 @@ function Resmi-Iso-Indir {
         $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $fidoDil -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
     }
     if (-not $isoLink -or $isoLink -notlike "http*") {
-        Write-Host "[1/2-Yedek] Microsoft Resmi MediaCreationTool ile tam ISO olusturuluyor (Bot Korumasiz)..." -ForegroundColor Cyan
-        $mctExe = "$isoDir\MCT.exe"
-        $mctUrl = if ($winVer -eq "Windows 11") { "https://" + "go.microsoft" + ".com/fwlink/?LinkId=2156295" } else { "https://" + "go.microsoft" + ".com/fwlink/?LinkId=691209" }
-        & curl.exe -L --ssl-no-revoke $mctUrl -o $mctExe --silent
-        if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
-            $mctRel = if ($winVer -eq "Windows 11") { "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/MCT11.exe" } else { "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/MCT10.exe" }
-            & curl.exe -L --ssl-no-revoke $mctRel -o $mctExe --silent
+        Write-Host "[1/2-Yedek] Microsoft Resmi Dagitim Sunucusundan (Bot Korumasiz) en guncel imaj aliniyor..." -ForegroundColor Cyan
+        $cabUrl = if ($winVer -eq "Windows 11") { "https://" + "go.microsoft" + ".com/fwlink/?LinkId=2156292" } else { "https://" + "go.microsoft" + ".com/fwlink/?LinkId=841361" }
+        $cabDosya = "$isoDir\products.cab"; $cabKlasor = "$isoDir\cab_out"
+        New-Item -ItemType Directory -Force -Path $cabKlasor | Out-Null
+        & curl.exe -L --ssl-no-revoke -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" $cabUrl -o $cabDosya --silent
+        if ((Test-Path $cabDosya) -and (Get-Item $cabDosya).Length -gt 10000) {
+            expand.exe $cabDosya -F:* $cabKlasor | Out-Null
+            $xmlDosya = Get-ChildItem -Path $cabKlasor -Filter "*.xml" | Select-Object -First 1
+            if ($xmlDosya) {
+                [xml]$xmlVeri = Get-Content $xmlDosya.FullName
+                $dilKod = if ($sysDil -like "tr*") { "tr-tr" } else { "en-us" }
+                $esdNode = $xmlVeri.SelectNodes("//File") | Where-Object { $_.Architecture -eq "x64" -and $_.LanguageCode -eq $dilKod -and $_.Edition -match "Professional|Core" -and $_.FilePath -like "*.esd" } | Select-Object -First 1
+                if (-not $esdNode) { $esdNode = $xmlVeri.SelectNodes("//File") | Where-Object { $_.Architecture -eq "x64" -and $_.LanguageCode -eq $dilKod -and $_.FilePath -like "*.esd" } | Select-Object -First 1 }
+                if ($esdNode) { $isoLink = $esdNode.FilePath }
+            }
         }
-        if ((Test-Path $mctExe) -and (Get-Item $mctExe).Length -gt 5000000) {
-            Unblock-File -Path $mctExe -ErrorAction SilentlyContinue
-            $mctArg = "/Eula Accept /Retail /MediaArch x64 /MediaLangCode $sysDil /MediaEdition Professional /Action CreateMedia /MediaPath `"$isoTamYol`" /Quiet"
-            Start-Process -FilePath $mctExe -ArgumentList $mctArg -Wait
-            Remove-Item -Path $mctExe -Force -ErrorAction SilentlyContinue
-            if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4GB) { $isoFile = $isoTamYol }
-        }
+        Remove-Item -Path $cabDosya, $cabKlasor -Recurse -Force -ErrorAction SilentlyContinue
     }
     
     Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
@@ -169,19 +171,32 @@ if ($sec -eq "3") {
         if (Test-Path $setupDir) { Remove-Item $setupDir -Recurse -Force -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Force -Path $setupDir | Out-Null
 
-        $mount = Mount-DiskImage -ImagePath $isoYol -PassThru
-        $harf = $null; $deneme = 0
-        while (-not $harf -and $deneme -lt 15) { Start-Sleep -Seconds 1; $deneme++; $harf = ($mount | Get-Volume).DriveLetter }
-        if (-not $harf -or -not (Test-Path "${harf}:\setup.exe")) {
-            Write-Host "ERROR: ISO mount failed! / HATA: ISO baglanamadi!" -ForegroundColor Red
-            Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
-            Read-Host "Press Enter"; return
-        }
-
-        Write-Host "[2/3] Kurulum dosyalari guvenli alana aktariliyor..." -ForegroundColor Yellow
-        robocopy "${harf}:\" "$setupDir\" /E /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+       $imzaByte = (Get-Content -Path $isoYol -TotalCount 5 -Encoding Byte -ErrorAction SilentlyContinue) -join ","
+if ($imzaByte -eq "77,83,87,73,77") {
+    Write-Host "[2/3] Resmi Microsoft ESD imaji kurulum alanina donusturuluyor..." -ForegroundColor Yellow
+    New-Item -ItemType Directory -Force -Path "$setupDir\sources" | Out-Null
+    Move-Item -Path $isoYol -Destination "$setupDir\sources\install.esd" -Force
+    $bootIndeks = (Get-WindowsImage -ImagePath "$setupDir\sources\install.esd" | Where-Object { $_.ImageName -match "Setup" } | Select-Object -First 1).ImageIndex
+    if (-not $bootIndeks) { $bootIndeks = 1 }
+    $bootTmp = "$setupDir\boot_tmp"; New-Item -ItemType Directory -Force -Path $bootTmp | Out-Null
+    dism.exe /Apply-Image /ImageFile:"$setupDir\sources\install.esd" /Index:$bootIndeks /ApplyDir:$bootTmp /Quiet
+    Copy-Item -Path "$bootTmp\setup.exe" -Destination "$setupDir\setup.exe" -Force -ErrorAction SilentlyContinue
+    Copy-Item -Path "$bootTmp\sources\*" -Destination "$setupDir\sources\" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $bootTmp -Recurse -Force -ErrorAction SilentlyContinue
+} else {
+    $mount = Mount-DiskImage -ImagePath $isoYol -PassThru
+    $harf = $null; $deneme = 0
+    while (-not $harf -and $deneme -lt 15) { Start-Sleep -Seconds 1; $deneme++; $harf = ($mount | Get-Volume).DriveLetter }
+    if (-not $harf -or -not (Test-Path "$($harf):\setup.exe")) {
+        Write-Host "ERROR: ISO mount failed! / HATA: ISO baglanamadi!" -ForegroundColor Red
         Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
-        attrib -r -s -h "$setupDir\*.*" /S /D 2>$null
+        Read-Host "Press Enter"; return
+    }
+    Write-Host "[2/3] Kurulum dosyalari guvenli alana aktariliyor..." -ForegroundColor Yellow
+    robocopy "$($harf):\" "$setupDir\" /E /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+    Dismount-DiskImage -ImagePath $isoYol -ErrorAction SilentlyContinue
+}
+attrib -r -s -h "$setupDir\*.*" /S /D 2>$null
 
         $oemKey = (Get-CimInstance SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKey
         $mevcutSurum = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
