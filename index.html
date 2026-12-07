@@ -54,7 +54,7 @@ function Resmi-Iso-Indir {
             if ($sonId) {
                 $dilKod = if ($sysDil -like "tr*") { "tr-tr" } else { "en-us" }
                 $uupDosyalar = Invoke-RestMethod -Uri ("https://" + "api.uupdump" + ".net/get.php?id=$sonId&lang=$dilKod&edition=professional") -TimeoutSec 25
-                $dosyaListesi = $uupDosyalar.response.files.PSObject.Properties
+                $dosyaListesi = @($uupDosyalar.response.files.PSObject.Properties)
                 $uupKlasor = Join-Path $HedefKlasor "UUPs"
                 Remove-Item -Path $uupKlasor -Recurse -Force -ErrorAction SilentlyContinue
                 New-Item -ItemType Directory -Force -Path $uupKlasor | Out-Null
