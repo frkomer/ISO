@@ -42,8 +42,16 @@ function Resmi-Iso-Indir {
         Unblock-File -Path $fidoScript -ErrorAction SilentlyContinue
         $fidoDil = if ($sysDil -like "tr*") { "Turkish" } else { "English" }
         $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $fidoDil -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
+        if (-not $isoLink -or $isoLink -notlike "http*") { Start-Sleep -Seconds 3; $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $fidoDil -Arch x64 -GetUrl 2>$null | Select-Object -Last 1 }
         if (-not $isoLink -or $isoLink -notlike "http*") {
-            $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
+            Write-Host "UYARI: Microsoft API istegini kisitladi, resmi indirme sayfasi aciliyor..." -ForegroundColor Yellow
+            Start-Process ("https://" + "www.microsoft" + ".com/software-download/" + $(if ($winVer -eq "Windows 11") { "windows11" } else { "windows10ISO" }))
+            Write-Host "Acilan Microsoft sayfasindan ISO indirmesini baslatin; sistem otomatik yakalayip kuruluma gececek..." -ForegroundColor Cyan
+            for ($t = 0; $t -lt 600; $t++) {
+                $bulunan = Get-ChildItem -Path "$env:USERPROFILE\Downloads" -Filter "*.iso" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 4GB -and $_.LastWriteTime -gt (Get-Date).AddMinutes(-30) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if ($bulunan) { Start-Sleep -Seconds 3; Move-Item -Path $bulunan.FullName -Destination $isoTamYol -Force -ErrorAction SilentlyContinue; if (Test-Path $isoTamYol) { $isoFile = $isoTamYol; break } }
+                Start-Sleep -Seconds 3
+            }
         }
     }
     
