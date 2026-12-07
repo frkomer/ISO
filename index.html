@@ -183,6 +183,13 @@ if ($sec -eq "3") {
         if (-not $secilenImaj) { $secilenImaj = $tumImajlar | Select-Object -First 1 }
         $edAd = if ($secilenImaj.ImageName -like "*Single Language*") { "CoreSingleLanguage" } elseif ($secilenImaj.ImageName -like "*Home*") { "Core" } else { "Professional" }
         "[EditionID]`r`n$edAd`r`n[Channel]`r`nRetail`r`n[VL]`r`n0" | Out-File "$setupDir\sources\ei.cfg" -Encoding ASCII
+        Remove-Item "$setupDir\sources\appraiserres.dll" -Force -ErrorAction SilentlyContinue
+        New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Type DWord -Value 1 -Force
+        New-Item -Path "HKLM:\SYSTEM\Setup\LabConfig" -Force | Out-Null
+        "BypassTPMCheck","BypassSecureBootCheck","BypassRAMCheck","BypassCPUCheck","BypassStorageCheck" | ForEach-Object {
+            Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\LabConfig" -Name $_ -Type DWord -Value 1 -Force
+        }
 # --- 2B SONU ---
         $wcmNs = "http://" + "schemas.microsoft" + ".com/WMIConfig/2002/State"
         $x1 = '<' + '?xml version="1.0" encoding="utf-8"?' + '>' + '<' + 'unattend xmlns="urn:schemas-microsoft-com:unattend">' + '<' + 'settings pass="oobeSystem">'
