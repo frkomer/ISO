@@ -209,6 +209,7 @@ if ($sec -eq "3") {
         $postPs1 = @'
 Write-Host "=== POST-FORMAT AUTO SUITE / FORMAT SONRASI OTOMATIK KURULUM ===" -ForegroundColor Cyan
 if (Test-Path "C:\Windows\Temp\PostKurulum.done") { exit }
+New-Item -ItemType File -Path "C:\Windows\Temp\PostKurulum.done" -Force | Out-Null
 while (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 2 }
 powercfg /change standby-timeout-ac 0 | Out-Null
 powercfg /change standby-timeout-dc 0 | Out-Null
@@ -245,6 +246,8 @@ try {
     $g.DrawString("Prepared by frkomer", $f1, $firca, ($gen - 280), ($yuk - 105))
     $g.DrawString("Ucretli Uzaktan Teknik Destek", $f2, $firca, ($gen - 280), ($yuk - 77))
     $g.Dispose(); $bmp.Save($wpHedef, [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
+    takeown /F $wpKaynak /A 2>$null | Out-Null; icacls $wpKaynak /grant Administrators:F 2>$null | Out-Null
+    Copy-Item $wpHedef $wpKaynak -Force -ErrorAction SilentlyContinue
     Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "WallPaper" -Value $wpHedef -Force
     Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class WpSet { [DllImport("user32.dll")] public static extern int SystemParametersInfo(int u, int p, string s, int f); }'
     [WpSet]::SystemParametersInfo(20, 0, $wpHedef, 3) | Out-Null
@@ -371,7 +374,6 @@ try {
     }
 } catch {}
 
-New-Item -ItemType File -Path "C:\Windows\Temp\PostKurulum.done" -Force | Out-Null
 powercfg /change standby-timeout-ac 30 | Out-Null
 powercfg /change standby-timeout-dc 15 | Out-Null
 Remove-Item "C:\WindowsISO" -Recurse -Force -ErrorAction SilentlyContinue
