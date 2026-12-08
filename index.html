@@ -26,38 +26,51 @@ function Resmi-Iso-Indir {
     $mctExe = "$env:TEMP\MediaCreationTool.exe"
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
 
-    $goBase = "https://" + "go.microsoft" + ".com/fwlink/?LinkId="
-    $mctUrl = if ($surumSec -eq "1") { "${goBase}2156295" } else { "${goBase}2265055" }
     Write-Host "`n[1/2] Resmi Microsoft Medya Olusturma Araci indiriliyor..." -ForegroundColor Cyan
-    & curl.exe -L --ssl-no-revoke "$mctUrl" -o "$mctExe" --silent
+    $goBase = "https://" + "go.microsoft" + ".com/fwlink/?LinkId="
+    $msMct = if ($surumSec -eq "1") { "${goBase}2156295" } else { "${goBase}2265055" }
+    $relMct = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/MediaCreationTool.exe"
+
+    & curl.exe -L --ssl-no-revoke "$msMct" -o "$mctExe" --silent
+    if ((-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) -and ($surumSec -eq "1")) {
+        & curl.exe -L --ssl-no-revoke "$relMct" -o "$mctExe" --silent
+    }
 
     if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
         Write-Host "HATA: Resmi Microsoft araci indirilemedi." -ForegroundColor Red
         return $null
     }
 
+    $oemDesc = try { (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKeyDescription } catch { "" }
+    $mevcutSku = try { (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID } catch { "" }
+    $homeMu = ($oemDesc -match "Core|Home") -or (-not $oemDesc -and $mevcutSku -match "Core|Home")
+
+    $ed = if ($homeMu) { "Core" } else { "Professional" }
+    $etiket = if ($homeMu) { "Home (Fabrika Lisansi Korundu)" } else { "Pro (FreeDOS / Pro)" }
     $dilParam = if ($sysDil -like "tr*") { "tr-TR" } else { "en-US" }
-    Write-Host "[2/2] Resmi Microsoft ISO dosyasi sessizce olusturuluyor (Lutfen bekleyin)..." -ForegroundColor Cyan
-    
-    $argumanlar = "/Eula Accept /MediaArch x64 /MediaLangCode $dilParam /MediaEdition Enterprise /Action CreateMedia /MediaPath `"$isoTamYol`""
-    $p = Start-Process -FilePath $mctExe -ArgumentList $argumanlar -NoNewWindow -PassThru
+
+    Write-Host "[2/2] Resmi Microsoft ISO olusturuluyor [$etiket | $dilParam]..." -ForegroundColor Cyan
+
+    $argumanlar = "/Eula Accept /MediaArch x64 /MediaLangCode $dilParam /MediaEdition $ed /Action CreateMedia /MediaPath `"$isoTamYol`""
+    $p = Start-Process -FilePath $mctExe -ArgumentList $argumanlar -WindowStyle Hidden -PassThru
 
     while (-not $p.HasExited) {
         Start-Sleep -Seconds 2
         if (Test-Path $isoTamYol) {
             $gb = [math]::Round((Get-Item $isoTamYol).Length / 1GB, 2)
-            Write-Host "`r[ISO] Olusturuluyor... ($gb GB)   " -NoNewline -ForegroundColor Yellow
+            Write-Host "`r[ISO] Olusturuluyor ($etiket)... ($gb GB)   " -NoNewline -ForegroundColor Yellow
         } else {
-            Write-Host "`r[ISO] Microsoft sunucularindan imaj hazirlaniyor...   " -NoNewline -ForegroundColor Yellow
+            Write-Host "`r[ISO] Microsoft sunucularindan imaj hazirlaniyor ($etiket)...   " -NoNewline -ForegroundColor Yellow
         }
     }
     Write-Host ""
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
 
     if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
-        Write-Host "[OK] Resmi ISO dosyasi basariyla olusturuldu!" -ForegroundColor Green
+        Write-Host "[OK] Resmi ISO dosyasi basariyla olusturuldu ($etiket)!" -ForegroundColor Green
         return $isoTamYol
     }
+
     Write-Host "`nHATA: Resmi ISO dosyasi olusturulamadi." -ForegroundColor Red
     return $null
 }
