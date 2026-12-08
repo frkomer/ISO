@@ -58,7 +58,7 @@ function Resmi-Iso-Indir {
         & curl.exe -L --ssl-no-revoke "$isoLink" -o "$isoTamYol" --progress-bar
     }
 
-    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4000000000) {
+    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
         return $isoTamYol
     }
     Write-Host "`nHATA: Resmi ISO dosyasi indirilemedi." -ForegroundColor Red
