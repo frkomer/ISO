@@ -21,47 +21,68 @@ function Resmi-Iso-Indir {
     $dosyaAdi = if ($surumSec -eq "1") { "Win11_${sysDil}_x64.iso" } else { "Win10_${sysDil}_x64.iso" }
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
-    Remove-Item -Path (Join-Path $HedefKlasor "UUPs"), (Join-Path $HedefKlasor "dec_tool") -Recurse -Force -ErrorAction SilentlyContinue
 
-    $isoLink = $null
-    $dilKelime = if ($sysDil -like "tr*") { "Turkish" } else { "English" }
-    $docAd = if ($surumSec -eq "1") { "windows_11_links" } else { "windows_10_links" }
+    Write-Host "`n[1/3] Microsoft Resmi UUP Sunucularindan guncel paket listesi aliniyor..." -ForegroundColor Cyan
+    try {
+        $uupAra = if ($surumSec -eq "1") { "Windows%2011" } else { "Windows%2010" }
+        $uupListe = Invoke-RestMethod -Uri ("https://" + "api.uupdump" + ".net/listid.php?search=$uupAra") -TimeoutSec 25
+        $sonId = ($uupListe.response.builds.PSObject.Properties.Value | Where-Object { $_.arch -eq "amd64" -and $_.title -notmatch "Server|Insider|Preview" } | Select-Object -First 1).uuid
+        if (-not $sonId) { Write-Host "HATA: Guncel surum bulunamadi." -ForegroundColor Red; return $null }
 
-    Write-Host "`n[1/2] Resmi Microsoft tek parca ISO baglantisi aliniyor ($dilKelime x64)..." -ForegroundColor Cyan
-    $kaynaklar = @(
-        ("https://" + "raw.githubusercontent" + ".com/massgravel/massgrave.dev/main/docs/${docAd}.md"),
-        ("https://" + "massgrave" + ".dev/${docAd}")
-    )
-    foreach ($kUrl in $kaynaklar) {
-        if ($isoLink) { break }
-        try {
-            $icerik = (Invoke-WebRequest -Uri $kUrl -UseBasicParsing -TimeoutSec 20).Content
-            $eslesme = [regex]::Matches($icerik, "https://[^\s\)\]`"''<>]+${dilKelime}_x64[^\s\)\]`"''<>]+\.iso") | Select-Object -First 1
-            if ($eslesme) { $isoLink = $eslesme.Value }
-        } catch {}
-    }
+        $dilKod = if ($sysDil -like "tr*") { "tr-tr" } else { "en-us" }
+        $uupDosyalar = Invoke-RestMethod -Uri ("https://" + "api.uupdump" + ".net/get.php?id=$sonId&lang=$dilKod&edition=professional") -TimeoutSec 25
+        $dosyaListesi = @($uupDosyalar.response.files.PSObject.Properties)
 
-    if (-not $isoLink -or $isoLink -notlike "http*") {
-        $winVer = if ($surumSec -eq "1") { "11" } else { "10" }
-        $fidoScript = "$env:TEMP\Fido.ps1"
-        $fidoUrl = ("https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1")
-        & curl.exe -L --ssl-no-revoke $fidoUrl -o $fidoScript --silent
-        if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
-            Unblock-File -Path $fidoScript -ErrorAction SilentlyContinue
-            $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $dilKelime -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
+        $uupKlasor = Join-Path $HedefKlasor "UUPs"
+        Remove-Item -Path $uupKlasor -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $uupKlasor | Out-Null
+
+        $toplam = $dosyaListesi.Count; $sayac = 0
+        Write-Host "[2/3] Resmi Microsoft kurulum paketleri indiriliyor ($toplam dosya)..." -ForegroundColor Cyan
+        foreach ($og in $dosyaListesi) {
+            $sayac++
+            $ad = $og.Name; $url = $og.Value.url
+            if ($url -like "http*") {
+                $yuzde = [math]::Round(($sayac / $toplam) * 100)
+                Write-Host "`r[UUP] Indiriliyor ($sayac / $toplam) %$yuzde - $ad          " -NoNewline -ForegroundColor Yellow
+                & curl.exe -L --ssl-no-revoke --retry 3 "$url" -o "$uupKlasor\$ad" --silent
+            }
         }
-        Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
-    }
+        Write-Host "`r[UUP] Tum kurulum paketleri indirildi (%100)!                              " -ForegroundColor Yellow
 
-    if ($isoLink -and $isoLink -like "http*") {
-        Write-Host "[2/2] Resmi Microsoft tek parca ISO dosyasi indiriliyor..." -ForegroundColor Cyan
-        & curl.exe -L --ssl-no-revoke "$isoLink" -o "$isoTamYol" --progress-bar
+        Write-Host "[3/3] Indirilen paketler standart ISO dosyasina derleniyor (Lutfen bekleyin)..." -ForegroundColor Cyan
+        $decDir = Join-Path $HedefKlasor "dec_tool"
+        Remove-Item -Path $decDir -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $decDir | Out-Null
+
+        & curl.exe -L --ssl-no-revoke ("https://" + "www.7-zip" + ".org/a/7zr.exe") -o "$decDir\7zr.exe" --silent
+        $ghApi = Invoke-RestMethod -Uri ("https://" + "api.github" + ".com/repos/abbodi1406/BatUtil/contents/uup-converter-wimlib") -TimeoutSec 20
+        $uupAracUrl = ($ghApi | Where-Object { $_.name -like "uup-converter-wimlib-*.7z" } | Sort-Object name -Descending | Select-Object -First 1).download_url
+        if (-not $uupAracUrl) { $uupAracUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/uup-converter-wimlib.7z" }
+        & curl.exe -L --ssl-no-revoke "$uupAracUrl" -o "$decDir\uup.7z" --silent
+
+        if ((Test-Path "$decDir\7zr.exe") -and (Test-Path "$decDir\uup.7z") -and (Get-Item "$decDir\uup.7z").Length -gt 100000) {
+            & "$decDir\7zr.exe" x "$decDir\uup.7z" -o"$decDir\conv" -y | Out-Null
+            $convCmd = Get-ChildItem -Path "$decDir\conv" -Filter "convert-UUP.cmd" -Recurse | Select-Object -First 1
+            if ($convCmd) {
+                $hedefUup = Join-Path $convCmd.DirectoryName "UUPs"
+                New-Item -ItemType Directory -Force -Path $hedefUup | Out-Null
+                Move-Item -Path "$uupKlasor\*" -Destination $hedefUup -Force
+                ((Get-Content $convCmd.FullName -Raw) -replace 'set AutoStart=0', 'set AutoStart=1' -replace 'set AutoExit=0', 'set AutoExit=1') | Set-Content $convCmd.FullName -Encoding ASCII
+                Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$($convCmd.FullName)`"" -WorkingDirectory $convCmd.DirectoryName -Wait
+                $uretilenIso = Get-ChildItem -Path $convCmd.DirectoryName -Filter "*.iso" | Select-Object -First 1
+                if ($uretilenIso) { Move-Item -Path $uretilenIso.FullName -Destination $isoTamYol -Force }
+            }
+        }
+        Remove-Item -Path $uupKlasor, $decDir -Recurse -Force -ErrorAction SilentlyContinue
+    } catch {
+        Write-Host "`nHATA: $($_.Exception.Message)" -ForegroundColor Red
     }
 
     if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
         return $isoTamYol
     }
-    Write-Host "`nHATA: Resmi ISO dosyasi indirilemedi." -ForegroundColor Red
+    Write-Host "`nHATA: Resmi ISO dosyasi olusturulamadi." -ForegroundColor Red
     return $null
 }
 Write-Host "=== WINDOWS ISO, UPGRADE & CLEAN FORMAT / ISO, YUKSELTME & TEMIZ FORMAT ===" -ForegroundColor Cyan
