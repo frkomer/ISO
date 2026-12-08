@@ -55,14 +55,13 @@ function Resmi-Iso-Indir {
         Remove-Item -Path $decDir -Recurse -Force -ErrorAction SilentlyContinue
         New-Item -ItemType Directory -Force -Path $decDir | Out-Null
 
-        & curl.exe -L --ssl-no-revoke ("https://" + "www.7-zip" + ".org/a/7zr.exe") -o "$decDir\7zr.exe" --silent
         $ghApi = Invoke-RestMethod -Uri ("https://" + "api.github" + ".com/repos/abbodi1406/BatUtil/contents/uup-converter-wimlib") -TimeoutSec 20
-        $uupAracUrl = ($ghApi | Where-Object { $_.name -like "uup-converter-wimlib-*.7z" } | Sort-Object name -Descending | Select-Object -First 1).download_url
-        if (-not $uupAracUrl) { $uupAracUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/uup-converter-wimlib.7z" }
-        & curl.exe -L --ssl-no-revoke "$uupAracUrl" -o "$decDir\uup.7z" --silent
+        $uupAracUrl = ($ghApi | Where-Object { $_.name -like "uup-converter-wimlib-*.zip" } | Sort-Object name -Descending | Select-Object -First 1).download_url
+        if (-not $uupAracUrl) { $uupAracUrl = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/uup-converter-wimlib.zip" }
+        & curl.exe -L --ssl-no-revoke "$uupAracUrl" -o "$decDir\uup.zip" --silent
 
-        if ((Test-Path "$decDir\7zr.exe") -and (Test-Path "$decDir\uup.7z") -and (Get-Item "$decDir\uup.7z").Length -gt 100000) {
-            & "$decDir\7zr.exe" x "$decDir\uup.7z" -o"$decDir\conv" -y | Out-Null
+        if ((Test-Path "$decDir\uup.zip") -and (Get-Item "$decDir\uup.zip").Length -gt 100000) {
+            Expand-Archive -Path "$decDir\uup.zip" -DestinationPath "$decDir\conv" -Force
             $convCmd = Get-ChildItem -Path "$decDir\conv" -Filter "convert-UUP.cmd" -Recurse | Select-Object -First 1
             if ($convCmd) {
                 $hedefUup = Join-Path $convCmd.DirectoryName "UUPs"
