@@ -20,129 +20,70 @@ function Resmi-Iso-Indir {
     New-Item -ItemType Directory -Force -Path $HedefKlasor | Out-Null
     $dosyaAdi = if ($surumSec -eq "1") { "Win11_${sysDil}_x64.iso" } else { "Win10_${sysDil}_x64.iso" }
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
+
+    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
+        Write-Host "`n[OK] Mevcut hazir ISO dosyasi bulundu ($dosyaAdi), indirme adimi atlaniyor..." -ForegroundColor Green
+        return $isoTamYol
+    }
+
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
     Remove-Item -Path (Join-Path $HedefKlasor "UUPs"), (Join-Path $HedefKlasor "dec_tool") -Recurse -Force -ErrorAction SilentlyContinue
     Get-Process | Where-Object { $_.ProcessName -match "MediaCreationTool|SetupHost" } | Stop-Process -Force -ErrorAction SilentlyContinue
 
-    $mctExe = "$env:TEMP\MediaCreationTool.exe"
-    Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
+    $isoLink = $null
+    $dilKelime = if ($sysDil -like "tr*") { "Turkish" } else { "English" }
+    $docAd = if ($surumSec -eq "1") { "windows_11_links" } else { "windows_10_links" }
 
-    Write-Host "`n[1/2] Resmi Microsoft Medya Olusturma Araci indiriliyor..." -ForegroundColor Cyan
-    $goBase = "https://" + "go.microsoft" + ".com/fwlink/?LinkId="
-    $msMct = if ($surumSec -eq "1") { "${goBase}2156295" } else { "${goBase}2265055" }
-    $relMct = "https://" + "github" + ".com/frkomer/Bakim/releases/download/v1.0/MediaCreationTool.exe"
-
-    & curl.exe -L --ssl-no-revoke "$msMct" -o "$mctExe" --silent
-    if ((-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) -and ($surumSec -eq "1")) {
-        & curl.exe -L --ssl-no-revoke "$relMct" -o "$mctExe" --silent
+    Write-Host "`n[1/2] Resmi Microsoft tek parca ISO baglantisi aliniyor ($dilKelime x64)..." -ForegroundColor Cyan
+    $kaynaklar = @(
+        ("https://" + "raw.githubusercontent" + ".com/massgravel/massgrave.dev/main/docs/${docAd}.md"),
+        ("https://" + "massgrave" + ".dev/${docAd}")
+    )
+    foreach ($kUrl in $kaynaklar) {
+        if ($isoLink) { break }
+        try {
+            $icerik = (Invoke-WebRequest -Uri $kUrl -UseBasicParsing -TimeoutSec 20).Content
+            $eslesme = [regex]::Matches($icerik, "https://[^\s\)\]`"''<>]+${dilKelime}_x64[^\s\)\]`"''<>]+\.iso") | Select-Object -First 1
+            if ($eslesme) { $isoLink = $eslesme.Value }
+        } catch {}
     }
 
-    if (-not (Test-Path $mctExe) -or (Get-Item $mctExe).Length -lt 5000000) {
-        Write-Host "HATA: Resmi Microsoft araci indirilemedi." -ForegroundColor Red
-        return $null
-    }
-
-    $oemDesc = try { (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue).OA3xOriginalProductKeyDescription } catch { "" }
-    $mevcutSku = try { (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).EditionID } catch { "" }
-    $homeMu = ($oemDesc -match "Core|Home") -or (-not $oemDesc -and $mevcutSku -match "Core|Home")
-
-    $ed = if ($homeMu) { "Core" } else { "Professional" }
-    $etiket = if ($homeMu) { "Windows Home" } else { "Windows Pro" }
-    $dilParam = if ($sysDil -like "tr*") { "tr-TR" } else { "en-US" }
-
-    Write-Host "[2/2] Resmi Microsoft ISO dosyasi indiriliyor [$etiket | $dilParam]..." -ForegroundColor Cyan
-
-    $argumanlar = "/Eula Accept /MediaArch x64 /MediaLangCode $dilParam /MediaEdition $ed /Action CreateMedia /MediaPath `"$isoTamYol`""
-    $p = Start-Process -FilePath $mctExe -ArgumentList $argumanlar -PassThru
-
-    $botJob = Start-Job -ScriptBlock {
-        param($hedefYol)
-        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinMove { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName); }' -ErrorAction SilentlyContinue
-        $isoSecildi = $false
-        $kayitYapildi = $false
-        for ($i = 0; $i -lt 9000; $i++) {
-            Start-Sleep -Milliseconds 150
-            $procs = Get-Process | Where-Object { $_.ProcessName -match "MediaCreationTool|SetupHost" }
-            foreach ($pr in $procs) {
-                if ($pr.MainWindowHandle -ne 0) {
-                    [WinMove]::SetWindowPos($pr.MainWindowHandle, [IntPtr]::Zero, -32000, -32000, 0, 0, 0x0001 -bor 0x0004) | Out-Null
-                    try {
-                        $root = [System.Windows.Automation.AutomationElement]::FromHandle($pr.MainWindowHandle)
-                        if (-not $isoSecildi) {
-                            $radyolar = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::RadioButton)))
-                            if ($radyolar.Count -ge 2) {
-                                $selPat = $radyolar[1].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-                                $selPat.Select()
-                                Start-Sleep -Milliseconds 200
-                                $butonlar = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-                                foreach ($btn in $butonlar) {
-                                    if ($btn.Current.Name -match "İleri|Next") {
-                                        $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                                        $isoSecildi = $true; break
-                                    }
-                                }
-                            }
-                        } else {
-                            $butonlar = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-                            foreach ($btn in $butonlar) {
-                                if ($btn.Current.Name -match "Son|Finish") {
-                                    $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                                }
-                            }
-                        }
-                    } catch {}
-                }
-            }
-            $saveDlg = [WinMove]::FindWindow("#32770", $null)
-            if ($saveDlg -ne [IntPtr]::Zero -and -not $kayitYapildi) {
-                [WinMove]::SetWindowPos($saveDlg, [IntPtr]::Zero, -32000, -32000, 0, 0, 0x0001 -bor 0x0004) | Out-Null
-                try {
-                    $dlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($saveDlg)
-                    $editler = $dlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-                    if ($editler.Count -gt 0) {
-                        $valPat = $editler[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-                        $valPat.SetValue($hedefYol)
-                        Start-Sleep -Milliseconds 200
-                        $dlgBtns = $dlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-                        foreach ($b in $dlgBtns) {
-                            if ($b.Current.Name -match "Kaydet|Save") {
-                                $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                                $kayitYapildi = $true; break
-                            }
-                        }
-                    }
-                } catch {}
-            }
-            if ((Test-Path $hedefYol) -and (Get-Item $hedefYol).Length -gt 3000000000 -and -not $procs) { break }
+    if (-not $isoLink -or $isoLink -notlike "http*") {
+        $winVer = if ($surumSec -eq "1") { "11" } else { "10" }
+        $fidoScript = "$env:TEMP\Fido.ps1"
+        $fidoUrl = ("https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1")
+        & curl.exe -L --ssl-no-revoke $fidoUrl -o $fidoScript --silent
+        if ((Test-Path $fidoScript) -and (Get-Item $fidoScript).Length -gt 5000) {
+            Unblock-File -Path $fidoScript -ErrorAction SilentlyContinue
+            $isoLink = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoScript -Win $winVer -Lang $dilKelime -Arch x64 -GetUrl 2>$null | Select-Object -Last 1
         }
-    } -ArgumentList $isoTamYol
-
-    while (-not $p.HasExited) {
-        Start-Sleep -Seconds 2
-        if (Test-Path $isoTamYol) {
-            $gb = [math]::Round((Get-Item $isoTamYol).Length / 1GB, 2)
-            Write-Host "`r[ISO] Paketleniyor ($etiket)... ($gb GB) %95      " -NoNewline -ForegroundColor Green
-        } elseif (Test-Path "C:\`$Windows.~WS") {
-            $wsBoyut = (Get-ChildItem "C:\`$Windows.~WS" -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-            $gb = [math]::Round($wsBoyut / 1GB, 2)
-            $yuzde = [math]::Min(90, [math]::Round(($wsBoyut / 5500000000) * 90))
-            Write-Host "`r[ISO] Indiriliyor ($etiket)... $gb GB (%$yuzde)      " -NoNewline -ForegroundColor Green
-        } else {
-            Write-Host "`r[ISO] Microsoft sunucularina baglaniliyor ($etiket)...      " -NoNewline -ForegroundColor Green
-        }
+        Remove-Item $fidoScript -Force -ErrorAction SilentlyContinue
     }
-    Stop-Job $botJob -ErrorAction SilentlyContinue
-    Remove-Job $botJob -Force -ErrorAction SilentlyContinue
-    Write-Host ""
-    Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
+
+    if ($isoLink -and $isoLink -like "http*") {
+        Write-Host "[2/2] Resmi Microsoft tek parca ISO dosyasi indiriliyor..." -ForegroundColor Cyan
+        $p = Start-Process -FilePath "curl.exe" -ArgumentList @("-L", "--ssl-no-revoke", $isoLink, "-o", $isoTamYol, "--silent") -NoNewWindow -PassThru
+        $boyut = 6000000000
+        try {
+            $head = Invoke-WebRequest -Uri $isoLink -Method Head -UseBasicParsing -TimeoutSec 10
+            if ($head.Headers["Content-Length"]) { $boyut = [int64]$head.Headers["Content-Length"] }
+        } catch {}
+        while (-not $p.HasExited) {
+            Start-Sleep -Milliseconds 800
+            if (Test-Path $isoTamYol) {
+                $inen = (Get-Item $isoTamYol).Length
+                $yuzde = [math]::Min(99, [math]::Round(($inen / $boyut) * 100))
+                $gb = [math]::Round($inen / 1GB, 2)
+                Write-Host "`r[ISO] Indiriliyor ($gb GB) %$yuzde   " -NoNewline -ForegroundColor Green
+            }
+        }
+        Write-Host "`r[ISO] Tamamlandi %100          " -ForegroundColor Green
+    }
 
     if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
-        Write-Host "[OK] Resmi ISO dosyasi basariyla olusturuldu ($etiket)!" -ForegroundColor Green
         return $isoTamYol
     }
-
-    Write-Host "`nHATA: Resmi ISO dosyasi olusturulamadi." -ForegroundColor Red
+    Write-Host "`nHATA: Resmi ISO dosyasi indirilemedi." -ForegroundColor Red
     return $null
 }
 Write-Host "=== WINDOWS ISO, UPGRADE & CLEAN FORMAT / ISO, YUKSELTME & TEMIZ FORMAT ===" -ForegroundColor Cyan
