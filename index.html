@@ -55,10 +55,21 @@ function Resmi-Iso-Indir {
 
     if ($isoLink -and $isoLink -like "http*") {
         Write-Host "[2/2] Resmi Microsoft tek parca ISO dosyasi indiriliyor..." -ForegroundColor Cyan
-        & curl.exe -L --ssl-no-revoke "$isoLink" -o "$isoTamYol" --progress-bar
+        $p = Start-Process -FilePath "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$isoLink`" -o `"$isoTamYol`" --silent" -NoNewWindow -PassThru
+$boyut = try { [int64](Invoke-WebRequest -Uri $isoLink -Method Head -UseBasicParsing).Headers["Content-Length"] } catch { 6000000000 }
+while (-not $p.HasExited) {
+    Start-Sleep -Milliseconds 800
+    if (Test-Path $isoTamYol) {
+        $inen = (Get-Item $isoTamYol).Length
+        $yuzde = [math]::Min(99, [math]::Round(($inen / $boyut) * 100))
+        $gb = [math]::Round($inen / 1GB, 2)
+        Write-Host "`r[ISO] Indiriliyor ($gb GB) %$yuzde   " -NoNewline -ForegroundColor Yellow
+    }
+}
+Write-Host "`r[ISO] Tamamlandi %100          " -ForegroundColor Yellow
     }
 
-    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 4000000000) {
+    if ((Test-Path $isoTamYol) -and (Get-Item $isoTamYol).Length -gt 3000000000) {
         return $isoTamYol
     }
     Write-Host "`nHATA: Resmi ISO dosyasi indirilemedi." -ForegroundColor Red
