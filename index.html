@@ -49,10 +49,46 @@ function Resmi-Iso-Indir {
     $etiket = if ($homeMu) { "Home (Fabrika Lisansi Korundu)" } else { "Pro (FreeDOS / Pro)" }
     $dilParam = if ($sysDil -like "tr*") { "tr-TR" } else { "en-US" }
 
-    Write-Host "[2/2] Resmi Microsoft ISO olusturuluyor [$etiket | $dilParam]..." -ForegroundColor Cyan
+    Write-Host "[2/2] Resmi Microsoft ISO arka planda gizli olarak olusturuluyor [$etiket | $dilParam]..." -ForegroundColor Cyan
 
     $argumanlar = "/Eula Accept /MediaArch x64 /MediaLangCode $dilParam /MediaEdition $ed /Action CreateMedia /MediaPath `"$isoTamYol`""
     $p = Start-Process -FilePath $mctExe -ArgumentList $argumanlar -WindowStyle Hidden -PassThru
+
+    $botJob = Start-Job -ScriptBlock {
+        param($hedefYol)
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinHide { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName); }' -ErrorAction SilentlyContinue
+        $wshell = New-Object -ComObject WScript.Shell
+        $medyaSecildi = $false
+        $kayitYapildi = $false
+        for ($i = 0; $i -lt 9000; $i++) {
+            Start-Sleep -Milliseconds 100
+            $procs = Get-Process | Where-Object { $_.ProcessName -match "MediaCreationTool|SetupHost" }
+            foreach ($pr in $procs) {
+                if ($pr.MainWindowHandle -ne 0) {
+                    [WinHide]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null
+                    if (-not $medyaSecildi -and $pr.MainWindowTitle -match "Kurulumu|Setup|Media") {
+                        Start-Sleep -Milliseconds 500
+                        $null = $wshell.AppActivate($pr.Id)
+                        [System.Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
+                        [WinHide]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null
+                        $medyaSecildi = $true
+                    } elseif ($pr.MainWindowTitle -match "haz|Ready|Finish|Son") {
+                        $null = $wshell.AppActivate($pr.Id)
+                        [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+                        [WinHide]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null
+                    }
+                }
+            }
+            $saveDlg = [WinHide]::FindWindow("#32770", $null)
+            if ($saveDlg -ne [IntPtr]::Zero -and -not $kayitYapildi) {
+                [WinHide]::ShowWindow($saveDlg, 0) | Out-Null
+                [System.Windows.Forms.SendKeys]::SendWait("$hedefYol{ENTER}")
+                $kayitYapildi = $true
+            }
+            if ((Test-Path $hedefYol) -and (Get-Item $hedefYol).Length -gt 3000000000 -and -not $procs) { break }
+        }
+    } -ArgumentList $isoTamYol
 
     while (-not $p.HasExited) {
         Start-Sleep -Seconds 2
@@ -63,6 +99,8 @@ function Resmi-Iso-Indir {
             Write-Host "`r[ISO] Microsoft sunucularindan imaj hazirlaniyor ($etiket)...   " -NoNewline -ForegroundColor Yellow
         }
     }
+    Stop-Job $botJob -ErrorAction SilentlyContinue
+    Remove-Job $botJob -Force -ErrorAction SilentlyContinue
     Write-Host ""
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
 
