@@ -22,6 +22,7 @@ function Resmi-Iso-Indir {
     $isoTamYol = Join-Path $HedefKlasor $dosyaAdi
     if (Test-Path $isoTamYol) { Remove-Item $isoTamYol -Force -ErrorAction SilentlyContinue }
     Remove-Item -Path (Join-Path $HedefKlasor "UUPs"), (Join-Path $HedefKlasor "dec_tool") -Recurse -Force -ErrorAction SilentlyContinue
+    Get-Process | Where-Object { $_.ProcessName -match "MediaCreationTool|SetupHost" } | Stop-Process -Force -ErrorAction SilentlyContinue
 
     $mctExe = "$env:TEMP\MediaCreationTool.exe"
     Remove-Item $mctExe -Force -ErrorAction SilentlyContinue
@@ -52,39 +53,66 @@ function Resmi-Iso-Indir {
     Write-Host "[2/2] Resmi Microsoft ISO dosyasi indiriliyor [$etiket | $dilParam]..." -ForegroundColor Cyan
 
     $argumanlar = "/Eula Accept /MediaArch x64 /MediaLangCode $dilParam /MediaEdition $ed /Action CreateMedia /MediaPath `"$isoTamYol`""
-    $p = Start-Process -FilePath $mctExe -ArgumentList $argumanlar -WindowStyle Hidden -PassThru
+    $p = Start-Process -FilePath $mctExe -ArgumentList $argumanlar -PassThru
 
     $botJob = Start-Job -ScriptBlock {
         param($hedefYol)
-        Add-Type -AssemblyName System.Windows.Forms
-        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinHide { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName); }' -ErrorAction SilentlyContinue
-        $wshell = New-Object -ComObject WScript.Shell
-        $medyaSecildi = $false
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WinMove { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName); }' -ErrorAction SilentlyContinue
+        $isoSecildi = $false
         $kayitYapildi = $false
         for ($i = 0; $i -lt 9000; $i++) {
-            Start-Sleep -Milliseconds 100
+            Start-Sleep -Milliseconds 150
             $procs = Get-Process | Where-Object { $_.ProcessName -match "MediaCreationTool|SetupHost" }
             foreach ($pr in $procs) {
                 if ($pr.MainWindowHandle -ne 0) {
-                    [WinHide]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null
-                    if (-not $medyaSecildi -and $pr.MainWindowTitle -match "Kurulumu|Setup|Media") {
-                        Start-Sleep -Milliseconds 500
-                        $null = $wshell.AppActivate($pr.Id)
-                        [System.Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
-                        [WinHide]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null
-                        $medyaSecildi = $true
-                    } elseif ($pr.MainWindowTitle -match "haz|Ready|Finish|Son") {
-                        $null = $wshell.AppActivate($pr.Id)
-                        [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-                        [WinHide]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null
-                    }
+                    [WinMove]::SetWindowPos($pr.MainWindowHandle, [IntPtr]::Zero, -32000, -32000, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+                    try {
+                        $root = [System.Windows.Automation.AutomationElement]::FromHandle($pr.MainWindowHandle)
+                        if (-not $isoSecildi) {
+                            $radyolar = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::RadioButton)))
+                            if ($radyolar.Count -ge 2) {
+                                $selPat = $radyolar[1].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+                                $selPat.Select()
+                                Start-Sleep -Milliseconds 200
+                                $butonlar = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+                                foreach ($btn in $butonlar) {
+                                    if ($btn.Current.Name -match "İleri|Next") {
+                                        $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                                        $isoSecildi = $true; break
+                                    }
+                                }
+                            }
+                        } else {
+                            $butonlar = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+                            foreach ($btn in $butonlar) {
+                                if ($btn.Current.Name -match "Son|Finish") {
+                                    $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                                }
+                            }
+                        }
+                    } catch {}
                 }
             }
-            $saveDlg = [WinHide]::FindWindow("#32770", $null)
+            $saveDlg = [WinMove]::FindWindow("#32770", $null)
             if ($saveDlg -ne [IntPtr]::Zero -and -not $kayitYapildi) {
-                [WinHide]::ShowWindow($saveDlg, 0) | Out-Null
-                [System.Windows.Forms.SendKeys]::SendWait("$hedefYol{ENTER}")
-                $kayitYapildi = $true
+                [WinMove]::SetWindowPos($saveDlg, [IntPtr]::Zero, -32000, -32000, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+                try {
+                    $dlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($saveDlg)
+                    $editler = $dlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+                    if ($editler.Count -gt 0) {
+                        $valPat = $editler[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                        $valPat.SetValue($hedefYol)
+                        Start-Sleep -Milliseconds 200
+                        $dlgBtns = $dlgEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+                        foreach ($b in $dlgBtns) {
+                            if ($b.Current.Name -match "Kaydet|Save") {
+                                $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                                $kayitYapildi = $true; break
+                            }
+                        }
+                    }
+                } catch {}
             }
             if ((Test-Path $hedefYol) -and (Get-Item $hedefYol).Length -gt 3000000000 -and -not $procs) { break }
         }
