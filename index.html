@@ -55,7 +55,7 @@ function Resmi-Iso-Indir {
 
     if ($isoLink -and $isoLink -like "http*") {
         Write-Host "[2/2] Resmi Microsoft tek parca ISO dosyasi indiriliyor..." -ForegroundColor Cyan
-        $p = Start-Process -FilePath "curl.exe" -ArgumentList "-L --ssl-no-revoke `"$isoLink`" -o `"$isoTamYol`" --silent" -NoNewWindow -PassThru
+        $p = Start-Process -FilePath "curl.exe" -ArgumentList @("-L", "--ssl-no-revoke", $isoLink, "-o", $isoTamYol, "--silent") -NoNewWindow -PassThru
 $boyut = try { [int64](Invoke-WebRequest -Uri $isoLink -Method Head -UseBasicParsing).Headers["Content-Length"] } catch { 6000000000 }
 while (-not $p.HasExited) {
     Start-Sleep -Milliseconds 800
