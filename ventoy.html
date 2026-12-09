@@ -1,0 +1,132 @@
+$ErrorActionPreference = "Stop"
+Write-Host "`n=== VENTOY USB WINDOWS ISO IMZALAMA ARACI (TPM BYPASS + OEM + LOGO) ===" -ForegroundColor Cyan
+
+$secilenHarf = (Read-Host "Diski secin (Orn: D, E, F)").Trim().TrimEnd(':').ToUpper()
+if ($secilenHarf -notmatch '^[A-Z]$' -or -not (Test-Path "$($secilenHarf):\")) {
+    Write-Host "HATA: Gecersiz surucu harfi!" -ForegroundColor Red; return
+}
+
+Write-Host "`n[$($secilenHarf):] surucusundeki ISO dosyalari taraniyor..." -ForegroundColor Cyan
+$isoDosyalari = @(Get-ChildItem -Path "$($secilenHarf):\" -Filter "*.iso" -Recurse -Depth 2 -ErrorAction SilentlyContinue)
+if ($isoDosyalari.Count -eq 0) {
+    Write-Host "HATA: $($secilenHarf): surucusunde ISO dosyasi bulunamadi!" -ForegroundColor Red; return
+}
+
+Add-Type -AssemblyName System.Drawing
+$calismaAlani = "C:\VentoySignTemp"
+Remove-Item $calismaAlani -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $calismaAlani | Out-Null
+
+# Altin Vurgulu Altigen FK OEM Logosu (120x120 BMP)
+$logoTemp = "$calismaAlani\OEMLogo.bmp"
+$bmp = New-Object System.Drawing.Bitmap(120, 120)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+$g.Clear([System.Drawing.Color]::FromArgb(18, 20, 24))
+function Get-Hex($r) {
+    $pts = New-Object 'System.Drawing.PointF[]' 6
+    for ($i = 0; $i -lt 6; $i++) {
+        $ang = ($i * 60 - 90) * [math]::PI / 180
+        $pts[$i] = New-Object System.Drawing.PointF((60 + $r * [math]::Cos($ang)), (60 + $r * [math]::Sin($ang)))
+    }
+    return $pts
+}
+$g.DrawPolygon((New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(190, 198, 208), 3)), (Get-Hex 52))
+$g.DrawPolygon((New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(218, 165, 32), 2)), (Get-Hex 45))
+$sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+$g.DrawString("FK", (New-Object System.Drawing.Font("Segoe UI", 28, [System.Drawing.FontStyle]::Bold)), (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(238, 242, 246))), (New-Object System.Drawing.RectangleF(0, 2, 120, 95)), $sf)
+$g.DrawString("FRKOMER", (New-Object System.Drawing.Font("Segoe UI", 6.5, [System.Drawing.FontStyle]::Bold)), (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(218, 165, 32))), (New-Object System.Drawing.RectangleF(0, 78, 120, 22)), $sf)
+$bmp.Save($logoTemp, [System.Drawing.Imaging.ImageFormat]::Bmp); $g.Dispose(); $bmp.Dispose()
+
+# 64-Bit oscdimg.exe Hazirla
+$oscdimg = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "amd64" } | Select-Object -First 1 -ExpandProperty FullName
+if (-not $oscdimg) {
+    Write-Host "Resmi Windows ADK paketleyici hazirlaniyor (Lutfen bekleyin)..." -ForegroundColor Cyan
+    winget install --id Microsoft.WindowsADK -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+    $oscdimg = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "amd64" } | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $oscdimg -or -not (Test-Path $oscdimg)) {
+    Write-Host "HATA: oscdimg.exe kurulamadi!" -ForegroundColor Red; return
+}
+
+foreach ($iso in $isoDosyalari) {
+    Write-Host "`nKontrol ediliyor: $($iso.Name)..." -ForegroundColor Yellow
+    $mount = Mount-DiskImage -ImagePath $iso.FullName -PassThru
+    $harf = ($mount | Get-Volume).DriveLetter
+    if (-not (Test-Path "$($harf):\sources\install.wim") -and -not (Test-Path "$($harf):\sources\install.esd")) {
+        Write-Host "  -> Windows kurulum ISO'su degil, atlaniyor." -ForegroundColor DarkGray
+        Dismount-DiskImage -ImagePath $iso.FullName | Out-Null; continue
+    }
+
+    Write-Host "  -> Windows ISO tespit edildi! TPM Bypass, Imza ve Altin Altigen FK Logo isleniyor..." -ForegroundColor Green
+    $isoExtract = "$calismaAlani\iso_src"; $wimMount = "$calismaAlani\wim_mnt"
+    Remove-Item $isoExtract, $wimMount -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $isoExtract, $wimMount | Out-Null
+    robocopy "$($harf):\" "$isoExtract" /E /NFL /NDL /NJH /NJS /nc /ns /np | Out-Null
+    Dismount-DiskImage -ImagePath $iso.FullName | Out-Null
+    Get-ChildItem -Path $isoExtract -Recurse | ForEach-Object { $_.Attributes = 'Normal' }
+
+    # Boot.wim Icine TPM / Secure Boot / RAM / CPU Bypass Ekle
+    $bootWim = "$isoExtract\sources\boot.wim"
+    if (Test-Path $bootWim) {
+        $bootIdx = (Get-WindowsImage -ImagePath $bootWim).ImageIndex | Select-Object -Last 1
+        Write-Host "  -> Kurulum onyukleme imajina (boot.wim) TPM/RAM/SecureBoot Bypass isleniyor..." -ForegroundColor Cyan
+        Mount-WindowsImage -ImagePath $bootWim -Index $bootIdx -Path $wimMount | Out-Null
+        reg load HKLM\OFF_BOOT "$wimMount\Windows\System32\config\SYSTEM" | Out-Null
+        reg add "HKLM\OFF_BOOT\Setup\LabConfig" /v BypassTPMCheck /t REG_DWORD /d 1 /f | Out-Null
+        reg add "HKLM\OFF_BOOT\Setup\LabConfig" /v BypassSecureBootCheck /t REG_DWORD /d 1 /f | Out-Null
+        reg add "HKLM\OFF_BOOT\Setup\LabConfig" /v BypassRAMCheck /t REG_DWORD /d 1 /f | Out-Null
+        reg add "HKLM\OFF_BOOT\Setup\LabConfig" /v BypassStorageCheck /t REG_DWORD /d 1 /f | Out-Null
+        reg add "HKLM\OFF_BOOT\Setup\LabConfig" /v BypassCPUCheck /t REG_DWORD /d 1 /f | Out-Null
+        reg unload HKLM\OFF_BOOT | Out-Null
+        Dismount-WindowsImage -Path $wimMount -Save | Out-Null
+    }
+
+    $hedefImaj = "$isoExtract\sources\install.wim"; $esdKullanildi = $false
+    if (-not (Test-Path $hedefImaj) -and (Test-Path "$isoExtract\sources\install.esd")) {
+        Write-Host "  -> install.esd WIM formatina aciliyor..." -ForegroundColor Cyan
+        dism /Export-Image /SourceImageFile:"$isoExtract\sources\install.esd" /All /DestinationImageFile:"$hedefImaj" /Compress:max /CheckIntegrity | Out-Null
+        Remove-Item "$isoExtract\sources\install.esd" -Force; $esdKullanildi = $true
+    }
+
+    foreach ($idx in (Get-WindowsImage -ImagePath $hedefImaj).ImageIndex) {
+        Write-Host "  -> Surum Index $idx baglaniyor ve imzalaniyor..." -ForegroundColor Cyan
+        Mount-WindowsImage -ImagePath $hedefImaj -Index $idx -Path $wimMount | Out-Null
+        $oemDir = "$wimMount\Windows\System32\oobe\info"
+        New-Item -ItemType Directory -Force -Path $oemDir | Out-Null
+        Copy-Item $logoTemp "$oemDir\OEMLogo.bmp" -Force
+
+        $wmCode = 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$f=New-Object System.Windows.Forms.Form;$f.FormBorderStyle="None";$f.ShowInTaskbar=$false;$f.BackColor=[System.Drawing.Color]::Magenta;$f.TransparencyKey=[System.Drawing.Color]::Magenta;$f.Size=New-Object System.Drawing.Size(260,28);$l=New-Object System.Windows.Forms.Label;$l.Text="Prepared by frkomer";$l.Font=New-Object System.Drawing.Font("Segoe UI",9.5);$l.ForeColor=[System.Drawing.Color]::FromArgb(220,220,220);$l.TextAlign="MiddleRight";$l.Dock="Fill";$f.Controls.Add($l);$k={$wa=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea;$f.Location=New-Object System.Drawing.Point(($wa.Right-$f.Width-12),($wa.Bottom-$f.Height-6))};&$k;$t=New-Object System.Windows.Forms.Timer;$t.Interval=3000;$t.Add_Tick($k);$t.Start();[System.Windows.Forms.Application]::Run($f)'
+        Set-Content -Path "$oemDir\frkomer_mark.ps1" -Value $wmCode -Encoding UTF8
+
+        reg load HKLM\OFF_SOFT "$wimMount\Windows\System32\config\SOFTWARE" | Out-Null
+        reg add "HKLM\OFF_SOFT\Microsoft\Windows\CurrentVersion\OEMInformation" /v Manufacturer /t REG_SZ /d "Prepared by frkomer" /f | Out-Null
+        reg add "HKLM\OFF_SOFT\Microsoft\Windows\CurrentVersion\OEMInformation" /v Model /t REG_SZ /d "Custom Edition by frkomer" /f | Out-Null
+        reg add "HKLM\OFF_SOFT\Microsoft\Windows\CurrentVersion\OEMInformation" /v Logo /t REG_SZ /d "C:\Windows\System32\oobe\info\OEMLogo.bmp" /f | Out-Null
+        reg add "HKLM\OFF_SOFT\Microsoft\Windows\CurrentVersion\Run" /v FrkomerWatermark /t REG_SZ /d "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Windows\System32\oobe\info\frkomer_mark.ps1" /f | Out-Null
+        reg unload HKLM\OFF_SOFT | Out-Null
+
+        reg load HKLM\OFF_SYS "$wimMount\Windows\System32\config\SYSTEM" | Out-Null
+        reg add "HKLM\OFF_SYS\Setup\MoSetup" /v AllowUpgradesWithUnsupportedTPMOrCPU /t REG_DWORD /d 1 /f | Out-Null
+        reg unload HKLM\OFF_SYS | Out-Null
+
+        Dismount-WindowsImage -Path $wimMount -Save | Out-Null
+    }
+
+    if ($esdKullanildi) {
+        Write-Host "  -> Tekrar ESD formatina sikistiriliyor..." -ForegroundColor Cyan
+        dism /Export-Image /SourceImageFile:"$hedefImaj" /All /DestinationImageFile:"$isoExtract\sources\install.esd" /Compress:recovery | Out-Null
+        Remove-Item $hedefImaj -Force
+    }
+
+    $yeniIso = "$calismaAlani\$($iso.Name)"
+    $bootData = "2#p0,e,b`"$isoExtract\boot\etfsboot.com`"#pEF,e,b`"$isoExtract\efi\microsoft\boot\efisys.bin`""
+    & "$oscdimg" -m -o -u2 -udfver102 -bootdata:$bootData "$isoExtract" "$yeniIso" | Out-Null
+    if ((Test-Path $yeniIso) -and (Get-Item $yeniIso).Length -gt 2000000000) {
+        Copy-Item $yeniIso $iso.FullName -Force
+        Write-Host "  [TAMAMLANDI] $($iso.Name) imzalandi ve USB'ye kaydedildi!" -ForegroundColor Green
+    }
+}
+Remove-Item $calismaAlani -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host "`n=== TUM WINDOWS ISO DOSYALARI IMZALANDI! ===" -ForegroundColor Cyan
