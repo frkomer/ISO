@@ -17,7 +17,6 @@ $fidoLang = switch -Wildcard ($sysCulture) {
     "fr-*" { "French" }
     default { "English" }
 }
-
 function Get-CanliMicrosoftIso {
     param([string]$WinSurum, [string]$Dil)
     try {
@@ -41,7 +40,6 @@ function Get-CanliMicrosoftIso {
     }
     return $false
 }
-
 function Get-GitHubYedekIso {
     param([string]$WinSurum)
     Write-Host "`n[2. MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
@@ -58,7 +56,7 @@ function Get-GitHubYedekIso {
     try {
         $beklenenHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 20).Content.Trim().ToUpper()
         for ($i = 1; $i -le $parcaSayisi; $i++) {
-            $parcaAd = "{0}_part{1:D2}.bin" -f $prefix, $i
+            $parcaAd = $prefix + "_part0" + $i + ".bin"
             $hedefParca = "$parcaDir\$parcaAd"
             Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd..." -ForegroundColor Cyan
             & curl.exe -L --ssl-no-revoke --retry 5 "$baseUrl/$parcaAd" -o $hedefParca
@@ -66,11 +64,10 @@ function Get-GitHubYedekIso {
                 throw "Parca indirilemedi: $parcaAd"
             }
         }
-
         Write-Host "  Parcalar bayt bayt birlestiriliyor (FileStream)..." -ForegroundColor Cyan
         Remove-Item $isoDosya -Force -ErrorAction SilentlyContinue
         $hedefStream = [System.IO.File]::OpenWrite($isoDosya)
-        Get-ChildItem "$parcaDir\${prefix}_part*.bin" | Sort-Object Name | ForEach-Object {
+        Get-ChildItem "$parcaDir\*.bin" | Sort-Object Name | ForEach-Object {
             $pStream = [System.IO.File]::OpenRead($_.FullName)
             $pStream.CopyTo($hedefStream)
             $pStream.Close()
@@ -91,7 +88,6 @@ function Get-GitHubYedekIso {
         return $false
     }
 }
-
 Clear-Host
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "   FRKOMER OTOMATIK FORMAT SISTEMI (WIN 11 / WIN 10)" -ForegroundColor White
@@ -114,7 +110,6 @@ if (-not $isoHazir) {
     Pause
     exit 1
 }
-
 Write-Host "`n[KURULUM] ISO baglaniyor ve kurulum dosyalari hazirlaniyor..." -ForegroundColor Cyan
 $mount = Mount-DiskImage -ImagePath $isoDosya -PassThru
 $surucuHarfi = ($mount | Get-Volume).DriveLetter + ":"
