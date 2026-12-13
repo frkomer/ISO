@@ -78,7 +78,7 @@ function Get-HibritIso {
         Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 # === 1. PARCA SONU ===
-    Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
+Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = "win11"
     $parcaSayisi = 5
     if ($WinSurum -eq "10") {
@@ -94,7 +94,12 @@ function Get-HibritIso {
     New-Item -ItemType Directory -Force -Path $parcaDir | Out-Null
 
     try {
-        $beklenenHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 20).Content.Trim().ToUpper()
+        $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 20).Content
+        if ($rawHash -is [byte[]]) {
+            $rawHash = [System.Text.Encoding]::UTF8.GetString($rawHash)
+        }
+        $beklenenHash = $rawHash.Trim().ToUpper()
+
         for ($i = 1; $i -le $parcaSayisi; $i++) {
             $parcaAd = $prefix + "_part0" + $i + ".bin"
             $hedefParca = "$parcaDir\$parcaAd"
@@ -139,7 +144,6 @@ function Start-WindowsSetupFromIso {
     New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
     Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Value 1 -Type DWord -Force
 
-    # Kurulum Sonrasi Otomasyon ($OEM$\$$\Setup\Scripts)
     $oemScripts = "$setupDir\sources\`$OEM`$\`$`\$\Setup\Scripts"
     New-Item -ItemType Directory -Force -Path \$oemScripts | Out-Null
 
