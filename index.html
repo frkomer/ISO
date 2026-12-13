@@ -1,6 +1,3 @@
-# ==============================================================================
-# FRKOMER OTOMATIK FORMAT VE SISTEM KURULUM MOTORU (COK DILLI + YEDEK v2.0)
-# ==============================================================================
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -9,7 +6,6 @@ $isoDosya = "$workDir\WindowsSetup.iso"
 $setupDir = "$workDir\SetupFiles"
 New-Item -ItemType Directory -Force -Path $workDir, $setupDir | Out-Null
 
-# Musteri Bilgisayarinin Sistem Dilini Otomatik Algila
 $sysCulture = (Get-WinSystemLocale).Name
 $fidoLang = switch -Wildcard ($sysCulture) {
     "tr-*" { "Turkish" }
@@ -125,7 +121,6 @@ $surucuHarfi = ($mount | Get-Volume).DriveLetter + ":"
 Copy-Item -Path "$surucuHarfi\*" -Destination $setupDir -Recurse -Force
 Dismount-DiskImage -ImagePath $isoDosya | Out-Null
 
-# TPM / RAM / SecureBoot Bypass Kayit Defteri Ayarlari
 New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
 Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Value 1 -Type DWord -Force
 
