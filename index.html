@@ -4,6 +4,7 @@ $ErrorActionPreference = "Stop"
 $workDir = "C:\FRKOMER_Kurulum"
 $isoDosya = "$workDir\WindowsSetup.iso"
 $setupDir = "$workDir\SetupFiles"
+$driverDir = "C:\FRKOMER_Driver_Yedek"
 New-Item -ItemType Directory -Force -Path $workDir, $setupDir | Out-Null
 
 $sysCulture = (Get-WinSystemLocale).Name
@@ -16,10 +17,22 @@ elseif ($sysCulture -like "ru-*") { $fidoLang = "Russian" }
 elseif ($sysCulture -like "ar-*") { $fidoLang = "Arabic" }
 elseif ($sysCulture -like "fr-*") { $fidoLang = "French" }
 
-function Get-CanliMicrosoftIso {
-    param([string]$WinSurum, [string]$Dil)
+function Select-WinSurumVeDil {
+    Write-Host "`n--- WINDOWS SURUM VE DIL SECIMI (Sistem Dili: $sysCulture) ---" -ForegroundColor Yellow
+    $s = Read-Host "1 - Windows 11  |  2 - Windows 10  [Secim 1 veya 2, Varsayilan: 1]"
+    $win = if ($s -eq "2") { "10" } else { "11" }
+    $d = Read-Host "Dil: [1] Otomatik ($fidoLang)  [2] Turkce  [3] English [Varsayilan: 1]"
+    $dil = $fidoLang
+    if ($d -eq "2") { $dil = "Turkish" }
+    elseif ($d -eq "3") { $dil = "English" }
+    return @{ Win = $win; Dil = $dil }
+}
+
+function Get-HibritIso {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
+    # 1. MOTOR: Canli Microsoft Sunucusu
     try {
-        Write-Host "`n[1. MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) ISO baglantisi aliniyor..." -ForegroundColor Cyan
+        Write-Host "`n[1/2 MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) baglantisi aliniyor..." -ForegroundColor Cyan
         $fidoYol = "$env:TEMP\fido_engine.ps1"
         $p1 = "https://"
         $p2 = "raw.githubusercontent" + ".com"
@@ -28,38 +41,28 @@ function Get-CanliMicrosoftIso {
         $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
         $link = $null
         foreach ($satir in $cikti) {
-            if ($satir -match "^https://.*\.iso") {
-                $link = $satir
-                break
+            if ($satir -match "^https://.*\.iso") { $link = $satir; break }
+        }
+        if ($link) {
+            Write-Host "[1/2 MOTOR] Resmi baglanti bulundu, ISO indiriliyor..." -ForegroundColor Green
+            Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+            & curl.exe -L --ssl-no-revoke --retry 3 $link -o $HedefYol
+            if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
+                Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
+                return $true
             }
         }
-        if (-not $link) { return $false }
-
-        Write-Host "[1. MOTOR] Resmi ($Dil) baglanti bulundu, indirme baslatiliyor..." -ForegroundColor Green
-        Remove-Item $isoDosya -Force -ErrorAction SilentlyContinue
-        & curl.exe -L --ssl-no-revoke --retry 3 $link -o $isoDosya
-        if ((Test-Path $isoDosya) -and ((Get-Item $isoDosya).Length -gt 3GB)) {
-            Write-Host "[1. MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
-            return $true
-        }
     } catch {
-        Write-Host "[1. MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
-    return $false
-}
 
-function Get-GitHubYedekIso {
-    param([string]$WinSurum)
-    Write-Host "`n[2. MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
-    $prefix = "win11"
-    $parcaSayisi = 5
-    if ($WinSurum -eq "10") {
-        $prefix = "win10"
-        $parcaSayisi = 4
-    }
-    $p1 = "https://"
-    $p2 = "github" + ".com"
-    $baseUrl = $p1 + $p2 + "/frkomer/Bakim/releases/download/v2.0"
+    # 2. MOTOR: GitHub v2.0 Parcali Yedek Birlestirici
+    Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
+    $prefix = if ($WinSurum -eq "10") { "win10" } else { "win11" }
+    $parcaSayisi = if ($WinSurum -eq "10") { 4 } else { 5 }
+    $g1 = "https://"
+    $g2 = "github" + ".com"
+    $baseUrl = $g1 + $g2 + "/frkomer/Bakim/releases/download/v2.0"
 
     $parcaDir = "$workDir\Parcalar"
     Remove-Item $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -76,10 +79,9 @@ function Get-GitHubYedekIso {
                 throw "Parca indirilemedi: $parcaAd"
             }
         }
-
-        Write-Host "  Parcalar bayt bayt birlestiriliyor (FileStream)..." -ForegroundColor Cyan
-        Remove-Item $isoDosya -Force -ErrorAction SilentlyContinue
-        $hedefStream = [System.IO.File]::OpenWrite($isoDosya)
+        Write-Host "  Parcalar bayt bayt birlestiriliyor..." -ForegroundColor Cyan
+        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+        $hedefStream = [System.IO.File]::OpenWrite($HedefYol)
         $parcaListesi = Get-ChildItem "$parcaDir\*.bin" | Sort-Object Name
         foreach ($dosya in $parcaListesi) {
             $pStream = [System.IO.File]::OpenRead($dosya.FullName)
@@ -88,57 +90,95 @@ function Get-GitHubYedekIso {
         }
         $hedefStream.Close()
 
-        Write-Host "  SHA-256 butunluk dogrulamasi yapiliyor..." -ForegroundColor Cyan
-        $gercekHash = (Get-FileHash $isoDosya -Algorithm SHA256).Hash.ToUpper()
-        if ($gercekHash -ne $beklenenHash) {
-            throw "SHA-256 uyusmazligi! Beklenen: $beklenenHash | Olusan: $gercekHash"
-        }
-
+        $gercekHash = (Get-FileHash $HedefYol -Algorithm SHA256).Hash.ToUpper()
+        if ($gercekHash -ne $beklenenHash) { throw "SHA-256 uyusmazligi!" }
         Remove-Item $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "[2. MOTOR] Yedek ISO %100 SHA-256 dogrulamasiyla hazirlandi!" -ForegroundColor Green
+        Write-Host "[2/2 MOTOR] Yedek ISO %100 SHA-256 dogrulamasiyla hazirlandi!" -ForegroundColor Green
         return $true
     } catch {
-        Write-Host "[2. MOTOR HATA] Yedek ISO isleminde hata: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "[2/2 MOTOR HATA] Yedek ISO isleminde hata: $($_.Exception.Message)" -ForegroundColor Red
         return $false
     }
 }
 
-Clear-Host
-Write-Host "==============================================================" -ForegroundColor Cyan
-Write-Host "   [ FRKOMER ] WINDOWS DEPLOYMENT ENGINE  |  WIN 11 & WIN 10" -ForegroundColor White
-Write-Host "   Algilanan Sistem Dili: $sysCulture ($fidoLang)" -ForegroundColor Yellow
-Write-Host "==============================================================" -ForegroundColor Cyan
-$secim = Read-Host "Kurulacak Windows surumunu secin (11 veya 10) [Varsayilan: 11]"
-if ($secim -ne "10") { $secim = "11" }
+function Start-WindowsSetupFromIso {
+    param([string]$IsoYolu, [bool]$TemizKurulum)
+    Write-Host "`n[HAZIRLIK] ISO baglaniyor ve kurulum dosyalari kopyalaniyor..." -ForegroundColor Cyan
+    Remove-Item "$setupDir\*" -Recurse -Force -ErrorAction SilentlyContinue
+    $mount = Mount-DiskImage -ImagePath $IsoYolu -PassThru
+    $harf = ($mount | Get-Volume).DriveLetter + ":"
+    Copy-Item -Path "$harf\*" -Destination $setupDir -Recurse -Force
+    Dismount-DiskImage -ImagePath $IsoYolu | Out-Null
 
-$dilSecim = Read-Host "ISO Dilini secin: [1] Otomatik ($fidoLang)  [2] Turkce  [3] English [Varsayilan: 1]"
-if ($dilSecim -eq "2") { $fidoLang = "Turkish" }
-elseif ($dilSecim -eq "3") { $fidoLang = "English" }
+    New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
+    Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Value 1 -Type DWord -Force
 
-$isoHazir = Get-CanliMicrosoftIso -WinSurum $secim -Dil $fidoLang
-if (-not $isoHazir) {
-    $isoHazir = Get-GitHubYedekIso -WinSurum $secim
+    $setupExe = "$setupDir\setup.exe"
+    if (-not (Test-Path $setupExe)) { Write-Host "[HATA] setup.exe bulunamadi!" -ForegroundColor Red; return }
+
+    if ($TemizKurulum) {
+        Write-Host "[BASLATILIYOR] %100 Temiz Kurulum (Dosyasiz) baslatiliyor..." -ForegroundColor Green
+        Start-Process -FilePath $setupExe -ArgumentList "/auto clean /dynamicupdate disable /eula accept"
+    } else {
+        Write-Host "[BASLATILIYOR] In-Place Upgrade (Dosyalar ve Uygulamalar Korunarak) baslatiliyor..." -ForegroundColor Green
+        Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable /eula accept"
+    }
 }
 
-if (-not $isoHazir) {
-    Write-Host "`n[KRITIK HATA] Her iki indirme motoru da basarisiz oldu. Internet baglantinizi kontrol edin." -ForegroundColor Red
-    Pause
-    exit 1
-}
+while ($true) {
+    Clear-Host
+    Write-Host "===================================================================" -ForegroundColor Cyan
+    Write-Host "   [ FRKOMER ] WINDOWS DEPLOYMENT ENGINE  |  WIN 11 & WIN 10" -ForegroundColor White
+    Write-Host "   Algilanan Sistem Dili: $sysCulture ($fidoLang)" -ForegroundColor Yellow
+    Write-Host "===================================================================" -ForegroundColor Cyan
+    Write-Host " 1 - Download Official ISO          (Resmi Windows 10/11 ISO Indir)" -ForegroundColor Green
+    Write-Host " 2 - In-Place Upgrade / Repair      (Veri Kayipsiz Onarim / Yukseltme)" -ForegroundColor Cyan
+    Write-Host " 3 - Safe Zero-Touch Clean Format   (Tam Otomatik Temiz Kurulum)" -ForegroundColor Yellow
+    Write-Host " 4 - Create Bootable USB            (ISO Dosyasini USB Bellege Yaz)" -ForegroundColor White
+    Write-Host " 5 - Mount / Unmount ISO Image      (ISO Sanal Surucu Ac / Kapat)" -ForegroundColor White
+    Write-Host " 6 - Install Offline .NET 3.5       (ISO Uzerinden .NET 3.5 Kur)" -ForegroundColor White
+    Write-Host " 7 - Backup / Restore Drivers       (Suruculeri Yedekle / Geri Yukle)" -ForegroundColor Magenta
+    Write-Host " 0 - Exit / Cikis" -ForegroundColor Red
+    Write-Host "-------------------------------------------------------------------" -ForegroundColor DarkGray
+    $sec = Read-Host "Select Option / Islem Secin (0-7)"
 
-Write-Host "`n[KURULUM] ISO baglaniyor ve kurulum dosyalari hazirlaniyor..." -ForegroundColor Cyan
-$mount = Mount-DiskImage -ImagePath $isoDosya -PassThru
-$surucuHarfi = ($mount | Get-Volume).DriveLetter + ":"
-Copy-Item -Path "$surucuHarfi\*" -Destination $setupDir -Recurse -Force
-Dismount-DiskImage -ImagePath $isoDosya | Out-Null
-
-New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
-Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Value 1 -Type DWord -Force
-
-$setupExe = "$setupDir\setup.exe"
-if (Test-Path $setupExe) {
-    Write-Host "[BASLATILIYOR] Windows $secim ($fidoLang) temiz kurulumu baslatiliyor..." -ForegroundColor Green
-    Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable /eula accept"
-} else {
-    Write-Host "[HATA] setup.exe bulunamadi: $setupDir" -ForegroundColor Red
-}
+    switch ($sec) {
+        "1" {
+            $bilgi = Select-WinSurumVeDil
+            $masaustoIso = "$env:USERPROFILE\Desktop\Windows$($bilgi.Win)_$($bilgi.Dil).iso"
+            Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $masaustoIso | Out-Null
+            Pause
+        }
+        "2" {
+            $kaynak = Read-Host "[1] Yeni ISO Indir  |  [2] Mevcut ISO Yolunu Gir [1/2]"
+            if ($kaynak -eq "2") {
+                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $false }
+            } else {
+                $bilgi = Select-WinSurumVeDil
+                if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya) {
+                    Start-WindowsSetupFromIso -IsoYolu $isoDosya -TemizKurulum $false
+                }
+            }
+            Pause
+        }
+        "3" {
+            $kaynak = Read-Host "[1] Yeni ISO Indir ve Kur  |  [2] Mevcut ISO ile Kur [1/2]"
+            if ($kaynak -eq "2") {
+                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $true }
+            } else {
+                $bilgi = Select-WinSurumVeDil
+                if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya) {
+                    Start-WindowsSetupFromIso -IsoYolu $isoDosya -TemizKurulum $true
+                }
+            }
+            Pause
+        }
+        "4" {
+            $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu surukleyin/yazin").Trim('"')
+            if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Pause; break }
+            Get-Disk | Where-Object { $_.BusType -eq "USB" } | Format-Table Number, FriendlyName, @{N="GB";E={[math]::Round($_.Size/1GB,1)}}
+            $diskNo = Read-Host "Formatlanacak USB Disk Numarasini (Number) girin"
+            $onay = Read-Host "DIKKAT: Disk $diskNo tamamen silinecek! Onayliyor musunuz? (E/H)"
+            if ($onay -eq "E" -or $onay -eq "e") {
