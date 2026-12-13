@@ -22,7 +22,9 @@ function Select-WinSurumVeDil {
     Write-Host "`n--- WINDOWS SURUM SECIMI ---" -ForegroundColor Yellow
     Write-Host " 1 - Windows 11" -ForegroundColor White
     Write-Host " 2 - Windows 10" -ForegroundColor White
-    $s = Read-Host "Secim (1 veya 2) [Varsayilan: 1]"
+    Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+    $s = Read-Host "Secim (1-2 / 0 / 99) [Varsayilan: 1]"
+    if ($s -eq "0" -or $s -eq "99") { return $null }
     $win = "11"
     if ($s -eq "2") { $win = "10" }
 
@@ -34,7 +36,9 @@ function Select-WinSurumVeDil {
     Write-Host " 5 - German (Almanca)" -ForegroundColor White
     Write-Host " 6 - French (Fransizca)" -ForegroundColor White
     Write-Host " 7 - Ukrainian (Ukraynaca)" -ForegroundColor White
-    $d = Read-Host "Dil Secimi (1-7) [Bos gecerseniz: $fidoLang]"
+    Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+    $d = Read-Host "Dil Secimi (1-7 / 0 / 99) [Bos gecerseniz: $fidoLang]"
+    if ($d -eq "0" -or $d -eq "99") { return $null }
     $dil = switch ($d) {
         "1" { "Turkish" }
         "2" { "English" }
@@ -54,14 +58,14 @@ function Get-HibritIso {
     try {
         Write-Host "`n[1/2 MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) baglantisi aliniyor..." -ForegroundColor Cyan
         ipconfig /flushdns | Out-Null
-        $fidoYol = "$env:TEMP\fido_" + [guid]::NewGuid().ToString("N").Substring(0,8) + ".ps1"
+        $yeniGuid = [guid]::NewGuid().ToString()
+        $fidoYol = "$env:TEMP\fido_" + $yeniGuid.Substring(0,8) + ".ps1"
         $fidoHost = "raw.githubusercontent" + ".com"
         $fidoUrl = "https" + $sep + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
         Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
 
-        # Microsoft IP/Oturum sinirina takilmamak icin taze oturum ve tarayici kimligi ile calistir
         $fidoKod = Get-Content $fidoYol -Raw
-        $fidoKod = $fidoKod -replace 'User-Agent', 'X-Ignore-UA'
+        $fidoKod = $fidoKod -replace '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', $yeniGuid
         [System.IO.File]::WriteAllText($fidoYol, $fidoKod, [System.Text.UTF8Encoding]::new($false))
 
         $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
@@ -267,13 +271,14 @@ while ($true) {
     Write-Host " 5 - Mount / Unmount ISO Image      (ISO Sanal Surucu Ac / Kapat)" -ForegroundColor White
     Write-Host " 6 - Install Offline .NET 3.5       (ISO Uzerinden .NET 3.5 Kur)" -ForegroundColor White
     Write-Host " 7 - Backup / Restore Drivers       (Suruculeri Yedekle / Geri Yukle)" -ForegroundColor White
-    Write-Host " 0 - Exit / Cikis" -ForegroundColor Red
+    Write-Host " 0 - Gecmisi Sil ve Cikis Yap (Clear History & Exit)" -ForegroundColor Red
     Write-Host "-------------------------------------------------------------------" -ForegroundColor DarkGray
     $sec = Read-Host "Select Option / Islem Secin (0-7)"
 
     switch ($sec) {
         "1" {
             $bilgi = Select-WinSurumVeDil
+            if ($null -eq $bilgi) { continue }
             $w = $bilgi.Win
             $d = $bilgi.Dil
             $masaustoIso = "$env:USERPROFILE\Desktop\Windows" + $w + "_" + $d + ".iso"
@@ -283,12 +288,16 @@ while ($true) {
         "2" {
             Write-Host " 1 - Yeni ISO Indir" -ForegroundColor White
             Write-Host " 2 - Mevcut ISO Yolunu Gir" -ForegroundColor White
-            $kaynak = Read-Host "Secim (1 veya 2)"
+            Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+            $kaynak = Read-Host "Secim (1-2 / 0 / 99)"
+            if ($kaynak -eq "0" -or $kaynak -eq "99") { continue }
             if ($kaynak -eq "2") {
-                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                $yol = (Read-Host "ISO dosya yolunu girin (Iptal: 0)").Trim('"')
+                if ($yol -eq "0" -or $yol -eq "99") { continue }
                 if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $false -OfficeSurum "YOK" }
             } else {
                 $bilgi = Select-WinSurumVeDil
+                if ($null -eq $bilgi) { continue }
                 if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya) {
                     Start-WindowsSetupFromIso -IsoYolu $isoDosya -TemizKurulum $false -OfficeSurum "YOK"
                 }
@@ -300,19 +309,25 @@ while ($true) {
             Write-Host " 1 - Tam Otomatik Kurulum (Suruculer + WinRAR + Chrome)" -ForegroundColor White
             Write-Host " 2 - Office 2021'li Tam Otomatik Kurulum" -ForegroundColor White
             Write-Host " 3 - Office 2024'lu Tam Otomatik Kurulum" -ForegroundColor White
-            $offSec = Read-Host "Paket Secimi (1-3) [Varsayilan: 1]"
+            Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+            $offSec = Read-Host "Paket Secimi (1-3 / 0 / 99) [Varsayilan: 1]"
+            if ($offSec -eq "0" -or $offSec -eq "99") { continue }
             $officePaket = "YOK"
             if ($offSec -eq "2") { $officePaket = "2021" }
             elseif ($offSec -eq "3") { $officePaket = "2024" }
 
             Write-Host " 1 - Yeni ISO Indir ve Kur" -ForegroundColor White
             Write-Host " 2 - Mevcut ISO ile Kur" -ForegroundColor White
-            $kaynak = Read-Host "Secim (1 veya 2)"
+            Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+            $kaynak = Read-Host "Secim (1-2 / 0 / 99)"
+            if ($kaynak -eq "0" -or $kaynak -eq "99") { continue }
             if ($kaynak -eq "2") {
-                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                $yol = (Read-Host "ISO dosya yolunu girin (Iptal: 0)").Trim('"')
+                if ($yol -eq "0" -or $yol -eq "99") { continue }
                 if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $true -OfficeSurum $officePaket }
             } else {
                 $bilgi = Select-WinSurumVeDil
+                if ($null -eq $bilgi) { continue }
                 if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya) {
                     Start-WindowsSetupFromIso -IsoYolu $isoDosya -TemizKurulum $true -OfficeSurum $officePaket
                 }
@@ -320,10 +335,12 @@ while ($true) {
             Pause
         }
         "4" {
-            $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu surukleyin/yazin").Trim('"')
-            if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Pause; break }
+            $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu girin (Geri: 0 / Ana Menu: 99)").Trim('"')
+            if ($yol -eq "0" -or $yol -eq "99") { continue }
+            if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Pause; continue }
             Get-Disk | Where-Object { $_.BusType -eq "USB" } | Format-Table Number, FriendlyName, Size
-            $diskNo = Read-Host "Formatlanacak USB Disk Numarasini (Number) girin"
+            $diskNo = Read-Host "Formatlanacak USB Disk Numarasini girin (Iptal: 0 / 99)"
+            if ($diskNo -eq "0" -or $diskNo -eq "99") { continue }
             $onay = Read-Host "DIKKAT: Disk $diskNo tamamen silinecek! Onayliyor musunuz? (E/H)"
             if ($onay -eq "E" -or $onay -eq "e") {
                 Clear-Disk -Number $diskNo -RemoveData -Confirm:$false
@@ -343,8 +360,11 @@ while ($true) {
         "5" {
             Write-Host " 1 - ISO Bagla (Mount)" -ForegroundColor White
             Write-Host " 2 - ISO Cikar (Dismount)" -ForegroundColor White
-            $islem = Read-Host "Secim (1 veya 2)"
-            $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+            Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+            $islem = Read-Host "Secim (1-2 / 0 / 99)"
+            if ($islem -eq "0" -or $islem -eq "99") { continue }
+            $yol = (Read-Host "ISO dosya yolunu girin (Iptal: 0)").Trim('"')
+            if ($yol -eq "0" -or $yol -eq "99") { continue }
             if (Test-Path $yol) {
                 if ($islem -eq "1") {
                     $m = Mount-DiskImage -ImagePath $yol -PassThru
@@ -359,7 +379,8 @@ while ($true) {
             Pause
         }
         "6" {
-            $yol = (Read-Host "Windows ISO dosya yolunu girin").Trim('"')
+            $yol = (Read-Host "Windows ISO dosya yolunu girin (Geri: 0 / Ana Menu: 99)").Trim('"')
+            if ($yol -eq "0" -or $yol -eq "99") { continue }
             if (Test-Path $yol) {
                 $m = Mount-DiskImage -ImagePath $yol -PassThru
                 $v = $m | Get-Volume
@@ -372,7 +393,9 @@ while ($true) {
         "7" {
             Write-Host " 1 - Tum Suruculeri Yedekle" -ForegroundColor White
             Write-Host " 2 - Yedekten Suruculeri Geri Yukle" -ForegroundColor White
-            $drvSec = Read-Host "Secim (1 veya 2)"
+            Write-Host " 0 - Geri / Ana Menu  |  99 - Ana Menu" -ForegroundColor Red
+            $drvSec = Read-Host "Secim (1-2 / 0 / 99)"
+            if ($drvSec -eq "0" -or $drvSec -eq "99") { continue }
             if ($drvSec -eq "1") {
                 New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
                 Export-WindowsDriver -Online -Destination $driverDir | Out-Null
@@ -383,7 +406,13 @@ while ($true) {
             }
             Pause
         }
-        "0" { exit 0 }
+        "0" {
+            Clear-History -ErrorAction SilentlyContinue
+            $histPath = (Get-PSReadLineOption).HistorySavePath
+            if ($histPath -and (Test-Path $histPath)) { Remove-Item $histPath -Force -ErrorAction SilentlyContinue }
+            Clear-Host
+            exit 0
+        }
     }
 }
 # === 3. PARCA SONU ===
