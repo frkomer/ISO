@@ -58,7 +58,6 @@ function Get-HibritIso {
     } catch {
         Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
-
     Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = "win11"
     $parcaSayisi = 5
@@ -131,7 +130,6 @@ function Start-WindowsSetupFromIso {
         Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable /eula accept"
     }
 }
-
 while ($true) {
     Clear-Host
     Write-Host "===================================================================" -ForegroundColor Cyan
@@ -191,3 +189,59 @@ while ($true) {
             $diskNo = Read-Host "Formatlanacak USB Disk Numarasini (Number) girin"
             $onay = Read-Host "DIKKAT: Disk $diskNo tamamen silinecek! Onayliyor musunuz? (E/H)"
             if ($onay -eq "E" -or $onay -eq "e") {
+                Clear-Disk -Number $diskNo -RemoveData -Confirm:$false
+                $part = New-Partition -DiskNumber $diskNo -UseMaximumSize -IsActive -AssignDriveLetter
+                Format-Volume -Partition $part -FileSystem NTFS -NewFileSystemLabel "FRKOMER_WIN" -Confirm:$false | Out-Null
+                $usbHarf = $part.DriveLetter + ":"
+                $m = Mount-DiskImage -ImagePath $yol -PassThru
+                $isoVol = $m | Get-Volume
+                $isoHarf = $isoVol.DriveLetter + ":"
+                Copy-Item -Path "$isoHarf\*" -Destination "$usbHarf\" -Recurse -Force
+                bootsect.exe /nt60 $usbHarf /force /mbr | Out-Null
+                Dismount-DiskImage -ImagePath $yol | Out-Null
+                Write-Host "[TAMAM] Bootable USB hazirlandi ($usbHarf)!" -ForegroundColor Green
+            }
+            Pause
+        }
+        "5" {
+            $islem = Read-Host "[1] ISO Bagla (Mount)  |  [2] ISO Cikar (Dismount)"
+            $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+            if (Test-Path $yol) {
+                if ($islem -eq "1") {
+                    $m = Mount-DiskImage -ImagePath $yol -PassThru
+                    $v = $m | Get-Volume
+                    $h = $v.DriveLetter + ":"
+                    Write-Host "Baglandi: $h" -ForegroundColor Green
+                } else {
+                    Dismount-DiskImage -ImagePath $yol | Out-Null
+                    Write-Host "Cikarildi." -ForegroundColor Yellow
+                }
+            }
+            Pause
+        }
+        "6" {
+            $yol = (Read-Host "Windows ISO dosya yolunu girin").Trim('"')
+            if (Test-Path $yol) {
+                $m = Mount-DiskImage -ImagePath $yol -PassThru
+                $v = $m | Get-Volume
+                $harf = $v.DriveLetter + ":"
+                Dism /Online /Enable-Feature /FeatureName:NetFx3 /All /LimitAccess /Source:"$harf\sources\sxs"
+                Dismount-DiskImage -ImagePath $yol | Out-Null
+            }
+            Pause
+        }
+        "7" {
+            $drvSec = Read-Host "[1] Tum Suruculeri Yedekle  |  [2] Yedekten Suruculeri Geri Yukle"
+            if ($drvSec -eq "1") {
+                New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
+                Export-WindowsDriver -Online -Destination $driverDir | Out-Null
+                Write-Host "[TAMAM] Suruculer yedeklendi: $driverDir" -ForegroundColor Green
+            } elseif ($drvSec -eq "2" -and (Test-Path $driverDir)) {
+                pnputil.exe /add-driver "$driverDir\*.inf" /subdirs /install
+                Write-Host "[TAMAM] Suruculer geri yuklendi!" -ForegroundColor Green
+            }
+            Pause
+        }
+        "0" { exit 0 }
+    }
+}
