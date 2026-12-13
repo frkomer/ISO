@@ -19,10 +19,17 @@ elseif ($sysCulture -like "fr-*") { $fidoLang = "French" }
 
 function Select-WinSurumVeDil {
     Write-Host "`n--- WINDOWS SURUM VE DIL SECIMI (Sistem Dili: $sysCulture) ---" -ForegroundColor Yellow
-    $s = Read-Host "1 - Windows 11  |  2 - Windows 10  [Secim 1 veya 2, Varsayilan: 1]"
+    Write-Host " 1 - Windows 11" -ForegroundColor White
+    Write-Host " 2 - Windows 10" -ForegroundColor White
+    $s = Read-Host "Secim (1 veya 2) [Varsayilan: 1]"
     $win = "11"
     if ($s -eq "2") { $win = "10" }
-    $d = Read-Host "Dil: [1] Otomatik ($fidoLang)  [2] Turkce  [3] English [Varsayilan: 1]"
+
+    Write-Host "`n--- DIL SECIMI ---" -ForegroundColor Yellow
+    Write-Host " 1 - Otomatik ($fidoLang)" -ForegroundColor White
+    Write-Host " 2 - Turkce" -ForegroundColor White
+    Write-Host " 3 - English" -ForegroundColor White
+    $d = Read-Host "Dil Secimi (1-3) [Varsayilan: 1]"
     $dil = $fidoLang
     if ($d -eq "2") { $dil = "Turkish" }
     elseif ($d -eq "3") { $dil = "English" }
@@ -58,6 +65,7 @@ function Get-HibritIso {
     } catch {
         Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
+# === 1. PARCA SONU ===
     Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = "win11"
     $parcaSayisi = 5
@@ -130,19 +138,20 @@ function Start-WindowsSetupFromIso {
         Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable /eula accept"
     }
 }
+# === 2. PARCA SONU ===
 while ($true) {
     Clear-Host
     Write-Host "===================================================================" -ForegroundColor Cyan
     Write-Host "   [ FRKOMER ] WINDOWS DEPLOYMENT ENGINE  |  WIN 11 & WIN 10" -ForegroundColor White
     Write-Host "   Algilanan Sistem Dili: $sysCulture ($fidoLang)" -ForegroundColor Yellow
     Write-Host "===================================================================" -ForegroundColor Cyan
-    Write-Host " 1 - Download Official ISO          (Resmi Windows 10/11 ISO Indir)" -ForegroundColor Green
-    Write-Host " 2 - In-Place Upgrade / Repair      (Veri Kayipsiz Onarim / Yukseltme)" -ForegroundColor Cyan
-    Write-Host " 3 - Safe Zero-Touch Clean Format   (Tam Otomatik Temiz Kurulum)" -ForegroundColor Yellow
+    Write-Host " 1 - Download Official ISO          (Resmi Windows 10/11 ISO Indir)" -ForegroundColor White
+    Write-Host " 2 - In-Place Upgrade / Repair      (Veri Kayipsiz Onarim / Yukseltme)" -ForegroundColor White
+    Write-Host " 3 - Safe Zero-Touch Clean Format   (Tam Otomatik Temiz Kurulum)" -ForegroundColor Green
     Write-Host " 4 - Create Bootable USB            (ISO Dosyasini USB Bellege Yaz)" -ForegroundColor White
     Write-Host " 5 - Mount / Unmount ISO Image      (ISO Sanal Surucu Ac / Kapat)" -ForegroundColor White
     Write-Host " 6 - Install Offline .NET 3.5       (ISO Uzerinden .NET 3.5 Kur)" -ForegroundColor White
-    Write-Host " 7 - Backup / Restore Drivers       (Suruculeri Yedekle / Geri Yukle)" -ForegroundColor Magenta
+    Write-Host " 7 - Backup / Restore Drivers       (Suruculeri Yedekle / Geri Yukle)" -ForegroundColor White
     Write-Host " 0 - Exit / Cikis" -ForegroundColor Red
     Write-Host "-------------------------------------------------------------------" -ForegroundColor DarkGray
     $sec = Read-Host "Select Option / Islem Secin (0-7)"
@@ -157,7 +166,9 @@ while ($true) {
             Pause
         }
         "2" {
-            $kaynak = Read-Host "[1] Yeni ISO Indir  |  [2] Mevcut ISO Yolunu Gir [1/2]"
+            Write-Host " 1 - Yeni ISO Indir" -ForegroundColor White
+            Write-Host " 2 - Mevcut ISO Yolunu Gir" -ForegroundColor White
+            $kaynak = Read-Host "Secim (1 veya 2)"
             if ($kaynak -eq "2") {
                 $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
                 if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $false }
@@ -170,7 +181,9 @@ while ($true) {
             Pause
         }
         "3" {
-            $kaynak = Read-Host "[1] Yeni ISO Indir ve Kur  |  [2] Mevcut ISO ile Kur [1/2]"
+            Write-Host " 1 - Yeni ISO Indir ve Kur" -ForegroundColor White
+            Write-Host " 2 - Mevcut ISO ile Kur" -ForegroundColor White
+            $kaynak = Read-Host "Secim (1 veya 2)"
             if ($kaynak -eq "2") {
                 $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
                 if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $true }
@@ -204,7 +217,9 @@ while ($true) {
             Pause
         }
         "5" {
-            $islem = Read-Host "[1] ISO Bagla (Mount)  |  [2] ISO Cikar (Dismount)"
+            Write-Host " 1 - ISO Bagla (Mount)" -ForegroundColor White
+            Write-Host " 2 - ISO Cikar (Dismount)" -ForegroundColor White
+            $islem = Read-Host "Secim (1 veya 2)"
             $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
             if (Test-Path $yol) {
                 if ($islem -eq "1") {
@@ -231,7 +246,9 @@ while ($true) {
             Pause
         }
         "7" {
-            $drvSec = Read-Host "[1] Tum Suruculeri Yedekle  |  [2] Yedekten Suruculeri Geri Yukle"
+            Write-Host " 1 - Tum Suruculeri Yedekle" -ForegroundColor White
+            Write-Host " 2 - Yedekten Suruculeri Geri Yukle" -ForegroundColor White
+            $drvSec = Read-Host "Secim (1 veya 2)"
             if ($drvSec -eq "1") {
                 New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
                 Export-WindowsDriver -Online -Destination $driverDir | Out-Null
@@ -245,3 +262,4 @@ while ($true) {
         "0" { exit 0 }
     }
 }
+# === 3. PARCA SONU ===
