@@ -30,7 +30,6 @@ function Select-WinSurumVeDil {
 
 function Get-HibritIso {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
-    # 1. MOTOR: Canli Microsoft Sunucusu
     try {
         Write-Host "`n[1/2 MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) baglantisi aliniyor..." -ForegroundColor Cyan
         $fidoYol = "$env:TEMP\fido_engine.ps1"
@@ -41,7 +40,10 @@ function Get-HibritIso {
         $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
         $link = $null
         foreach ($satir in $cikti) {
-            if ($satir -match "^https://.*\.iso") { $link = $satir; break }
+            if ($satir -match "^https://.*\.iso") {
+                $link = $satir
+                break
+            }
         }
         if ($link) {
             Write-Host "[1/2 MOTOR] Resmi baglanti bulundu, ISO indiriliyor..." -ForegroundColor Green
@@ -56,7 +58,6 @@ function Get-HibritIso {
         Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 
-    # 2. MOTOR: GitHub v2.0 Parcali Yedek Birlestirici
     Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = if ($WinSurum -eq "10") { "win10" } else { "win11" }
     $parcaSayisi = if ($WinSurum -eq "10") { 4 } else { 5 }
@@ -106,7 +107,8 @@ function Start-WindowsSetupFromIso {
     Write-Host "`n[HAZIRLIK] ISO baglaniyor ve kurulum dosyalari kopyalaniyor..." -ForegroundColor Cyan
     Remove-Item "$setupDir\*" -Recurse -Force -ErrorAction SilentlyContinue
     $mount = Mount-DiskImage -ImagePath $IsoYolu -PassThru
-    $harf = ($mount | Get-Volume).DriveLetter + ":"
+    $vol = $mount | Get-Volume
+    $harf = $vol.DriveLetter + ":"
     Copy-Item -Path "$harf\*" -Destination $setupDir -Recurse -Force
     Dismount-DiskImage -ImagePath $IsoYolu | Out-Null
 
@@ -145,8 +147,10 @@ while ($true) {
     switch ($sec) {
         "1" {
             $bilgi = Select-WinSurumVeDil
-            $masaustoIso = "$env:USERPROFILE\Desktop\Windows$($bilgi.Win)_$($bilgi.Dil).iso"
-            Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $masaustoIso | Out-Null
+            $w = $bilgi.Win
+            $d = $bilgi.Dil
+            $masaustoIso = "$env:USERPROFILE\Desktop\Windows" + $w + "_" + $d + ".iso"
+            Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso | Out-Null
             Pause
         }
         "2" {
@@ -178,7 +182,8 @@ while ($true) {
         "4" {
             $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu surukleyin/yazin").Trim('"')
             if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Pause; break }
-            Get-Disk | Where-Object { $_.BusType -eq "USB" } | Format-Table Number, FriendlyName, @{N="GB";E={[math]::Round($_.Size/1GB,1)}}
+            Get-Disk | Where-Object { $_.BusType -eq "USB" } | Format-Table Number, FriendlyName, Size
             $diskNo = Read-Host "Formatlanacak USB Disk Numarasini (Number) girin"
             $onay = Read-Host "DIKKAT: Disk $diskNo tamamen silinecek! Onayliyor musunuz? (E/H)"
             if ($onay -eq "E" -or $onay -eq "e") {
+                Clear-Disk -Number $diskNo -RemoveData -Confirm:$false
