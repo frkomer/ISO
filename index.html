@@ -1,3 +1,4 @@
+# {% raw %}
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -17,6 +18,7 @@ $fidoLang = switch -Wildcard ($sysCulture) {
     "fr-*" { "French" }
     default { "English" }
 }
+
 function Get-CanliMicrosoftIso {
     param([string]$WinSurum, [string]$Dil)
     try {
@@ -40,6 +42,7 @@ function Get-CanliMicrosoftIso {
     }
     return $false
 }
+
 function Get-GitHubYedekIso {
     param([string]$WinSurum)
     Write-Host "`n[2. MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
@@ -64,6 +67,7 @@ function Get-GitHubYedekIso {
                 throw "Parca indirilemedi: $parcaAd"
             }
         }
+
         Write-Host "  Parcalar bayt bayt birlestiriliyor (FileStream)..." -ForegroundColor Cyan
         Remove-Item $isoDosya -Force -ErrorAction SilentlyContinue
         $hedefStream = [System.IO.File]::OpenWrite($isoDosya)
@@ -88,6 +92,7 @@ function Get-GitHubYedekIso {
         return $false
     }
 }
+
 Clear-Host
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "   FRKOMER OTOMATIK FORMAT SISTEMI (WIN 11 / WIN 10)" -ForegroundColor White
@@ -110,6 +115,7 @@ if (-not $isoHazir) {
     Pause
     exit 1
 }
+
 Write-Host "`n[KURULUM] ISO baglaniyor ve kurulum dosyalari hazirlaniyor..." -ForegroundColor Cyan
 $mount = Mount-DiskImage -ImagePath $isoDosya -PassThru
 $surucuHarfi = ($mount | Get-Volume).DriveLetter + ":"
@@ -126,3 +132,4 @@ if (Test-Path $setupExe) {
 } else {
     Write-Host "[HATA] setup.exe bulunamadi: $setupDir" -ForegroundColor Red
 }
+# {% endraw %}
