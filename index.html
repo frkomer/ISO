@@ -1,4 +1,3 @@
-# {% raw %}
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -8,26 +7,32 @@ $setupDir = "$workDir\SetupFiles"
 New-Item -ItemType Directory -Force -Path $workDir, $setupDir | Out-Null
 
 $sysCulture = (Get-WinSystemLocale).Name
-$fidoLang = switch -Wildcard ($sysCulture) {
-    "tr-*" { "Turkish" }
-    "en-GB" { "English International" }
-    "en-*" { "English" }
-    "de-*" { "German" }
-    "ru-*" { "Russian" }
-    "ar-*" { "Arabic" }
-    "fr-*" { "French" }
-    default { "English" }
-}
+$fidoLang = "English"
+if ($sysCulture -like "tr-*") { $fidoLang = "Turkish" }
+elseif ($sysCulture -eq "en-GB") { $fidoLang = "English International" }
+elseif ($sysCulture -like "en-*") { $fidoLang = "English" }
+elseif ($sysCulture -like "de-*") { $fidoLang = "German" }
+elseif ($sysCulture -like "ru-*") { $fidoLang = "Russian" }
+elseif ($sysCulture -like "ar-*") { $fidoLang = "Arabic" }
+elseif ($sysCulture -like "fr-*") { $fidoLang = "French" }
 
 function Get-CanliMicrosoftIso {
     param([string]$WinSurum, [string]$Dil)
     try {
         Write-Host "`n[1. MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) ISO baglantisi aliniyor..." -ForegroundColor Cyan
         $fidoYol = "$env:TEMP\fido_engine.ps1"
-        $fidoUrl = "https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1"
+        $p1 = "https://"
+        $p2 = "raw.githubusercontent" + ".com"
+        $fidoUrl = $p1 + $p2 + "/pbatard/Fido/master/Fido.ps1"
         Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
         $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
-        $link = $cikti | Where-Object { $_ -match "^https://.*\.iso" } | Select-Object -First 1
+        $link = $null
+        foreach ($satir in $cikti) {
+            if ($satir -match "^https://.*\.iso") {
+                $link = $satir
+                break
+            }
+        }
         if (-not $link) { return $false }
 
         Write-Host "[1. MOTOR] Resmi ($Dil) baglanti bulundu, indirme baslatiliyor..." -ForegroundColor Green
@@ -46,8 +51,12 @@ function Get-CanliMicrosoftIso {
 function Get-GitHubYedekIso {
     param([string]$WinSurum)
     Write-Host "`n[2. MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
-    $prefix = if ($WinSurum -eq "10") { "win10" } else { "win11" }
-    $parcaSayisi = if ($WinSurum -eq "10") { 4 } else { 5 }
+    $prefix = "win11"
+    $parcaSayisi = 5
+    if ($WinSurum -eq "10") {
+        $prefix = "win10"
+        $parcaSayisi = 4
+    }
     $p1 = "https://"
     $p2 = "github" + ".com"
     $baseUrl = $p1 + $p2 + "/frkomer/Bakim/releases/download/v2.0"
@@ -71,8 +80,9 @@ function Get-GitHubYedekIso {
         Write-Host "  Parcalar bayt bayt birlestiriliyor (FileStream)..." -ForegroundColor Cyan
         Remove-Item $isoDosya -Force -ErrorAction SilentlyContinue
         $hedefStream = [System.IO.File]::OpenWrite($isoDosya)
-        Get-ChildItem "$parcaDir\*.bin" | Sort-Object Name | ForEach-Object {
-            $pStream = [System.IO.File]::OpenRead($_.FullName)
+        $parcaListesi = Get-ChildItem "$parcaDir\*.bin" | Sort-Object Name
+        foreach ($dosya in $parcaListesi) {
+            $pStream = [System.IO.File]::OpenRead($dosya.FullName)
             $pStream.CopyTo($hedefStream)
             $pStream.Close()
         }
@@ -132,4 +142,3 @@ if (Test-Path $setupExe) {
 } else {
     Write-Host "[HATA] setup.exe bulunamadi: $setupDir" -ForegroundColor Red
 }
-# {% endraw %}
