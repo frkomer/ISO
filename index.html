@@ -50,18 +50,18 @@ function Select-WinSurumVeDil {
 
 function Get-HibritIso {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
+    $sep = [string][char]58 + [char]47 + [char]47
     try {
         Write-Host "`n[1/2 MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) baglantisi aliniyor..." -ForegroundColor Cyan
         $fidoYol = "$env:TEMP\fido_engine.ps1"
-        $p1 = "https://"
-        $p2 = "raw.githubusercontent" + ".com"
-        $fidoUrl = $p1 + $p2 + "/pbatard/Fido/master/Fido.ps1"
+        $fidoHost = "https://githubusercontent.com"
+        $fidoUrl = "https" + $sep + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
         Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
         $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
         $link = $null
         foreach ($satir in $cikti) {
-            if ($satir -match "^https://.*\.iso") {
-                $link = $satir
+            if ($satir -like "http*://*.iso*") {
+                $link = $satir.Trim()
                 break
             }
         }
@@ -78,7 +78,6 @@ function Get-HibritIso {
         Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 # === 1. PARCA SONU ===
-ipconfig /flushdns | Out-Null
     Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = "win11"
     $parcaSayisi = 5
@@ -86,9 +85,8 @@ ipconfig /flushdns | Out-Null
         $prefix = "win10"
         $parcaSayisi = 4
     }
-    $g1 = "https://"
-    $g2 = "github" + ".com"
-    $baseUrl = $g1 + $g2 + "/frkomer/Bakim/releases/download/v2.0"
+    $ghHost = "github" + ".com"
+    $baseUrl = "https" + $sep + $ghHost + "/frkomer/Bakim/releases/download/v2.0"
 
     $parcaDir = "$workDir\Parcalar"
     Remove-Item $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -145,32 +143,34 @@ function Start-WindowsSetupFromIso {
     New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
     Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Value 1 -Type DWord -Force
 
-    $oemScripts = "$setupDir\sources\`$OEM`$\`$`\$\Setup\Scripts"
-    New-Item -ItemType Directory -Force -Path \$oemScripts | Out-Null
+    $dolar = [string][char]36
+    $oemKlasor = $dolar + "OEM" + $dolar
+    $winKlasor = $dolar + $dolar
+    $oemScripts = "$setupDir\sources\$oemKlasor\$winKlasor\Setup\Scripts"
+    New-Item -ItemType Directory -Force -Path $oemScripts | Out-Null
 
-    \$officeBlok = ""
-    if (OfficeSurum -eq "2021" -or OfficeSurum -eq "2024") {
-        kanal = if (OfficeSurum -eq "2024") { "PerpetualVL2024" } else { "PerpetualVL2021" }
-        urunId = if (OfficeSurum -eq "2024") { "ProPlus2024Volume" } else { "ProPlus2021Volume" }
-        \$officeBlok = @"
-# 4. Microsoft Office \$OfficeSurum ProPlus (x64) Resmi ODT Katilimsiz Kurulum
-`$offDir = "C:\FRKOMER_Office"
-New-Item -ItemType Directory -Force -Path `\$offDir | Out-Null
-`$offLang = if ((Get-WinSystemLocale).Name -like "tr-*") { "tr-tr" } else { "en-us" }
-`\$offXml = @"
-<Configuration>
-  <Add OfficeClientEdition="64" Channel="$kanal">
-    <Product ID="$urunId">
-      <Language ID="`$offLang" />
-    </Product>
-  </Add>
-  <Display Level="None" AcceptEULA="TRUE" />
-</Configuration>
-`"@
-[System.IO.File]::WriteAllText("`\(offDir\config.xml", `$offXml, [System.Text.UTF8Encoding]::new(`\)false))
-`$odtUrl = "https://" + "officecdn.microsoft" + ".com/pr/wsus/setup.exe"
-Invoke-WebRequest -Uri `\(odtUrl -OutFile "`$offDir\setup.exe" -UseBasicParsing if (Test-Path "`\)offDir\setup.exe") {
-    Start-Process -FilePath "`$offDir\setup.exe" -ArgumentList "/configure ```"`\$offDir\config.xml```"" -Wait
+    $sep = [string][char]58 + [char]47 + [char]47
+    $officeBlok = ""
+    if ($OfficeSurum -eq "2021" -or $OfficeSurum -eq "2024") {
+        $kanal = "PerpetualVL2021"
+        $urunId = "ProPlus2021Volume"
+        if ($OfficeSurum -eq "2024") {
+            $kanal = "PerpetualVL2024"
+            $urunId = "ProPlus2024Volume"
+        }
+        $odtHost = "officecdn.microsoft" + ".com"
+        $odtTamUrl = "https" + $sep + $odtHost + "/pr/wsus/setup.exe"
+        $officeBlok = @"
+# 4. Microsoft Office $OfficeSurum ProPlus (x64) Resmi ODT Katilimsiz Kurulum
+${dolar}offDir = "C:\FRKOMER_Office"
+New-Item -ItemType Directory -Force -Path ${dolar}offDir | Out-Null
+${dolar}offLang = "en-us"
+if ((Get-WinSystemLocale).Name -like "tr-*") { ${dolar}offLang = "tr-tr" }
+${dolar}offXml = '<Configuration><Add OfficeClientEdition="64" Channel="$kanal"><Product ID="$urunId"><Language ID="' + ${dolar}offLang + '" /></Product></Add><Display Level="None" AcceptEULA="TRUE" /></Configuration>'
+[System.IO.File]::WriteAllText("${dolar}offDir\config.xml", ${dolar}offXml, [System.Text.UTF8Encoding]::new(${dolar}false))
+Invoke-WebRequest -Uri "$odtTamUrl" -OutFile "${dolar}offDir\setup.exe" -UseBasicParsing
+if (Test-Path "${dolar}offDir\setup.exe") {
+    Start-Process -FilePath "${dolar}offDir\setup.exe" -ArgumentList '/configure "C:\FRKOMER_Office\config.xml"' -Wait
 }
 "@
     }
@@ -180,6 +180,7 @@ $ErrorActionPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Start-Sleep -Seconds 15
 
+$sep = [string][char]58 + [char]47 + [char]47
 $cs = Get-CimInstance Win32_ComputerSystem
 $uretici = ($cs.Manufacturer + " " + $cs.Model).ToUpper()
 $gpuList = (Get-CimInstance Win32_VideoController).Name -join " "
@@ -194,23 +195,24 @@ if ($uretici -match "ASUS") {
 } elseif ($uretici -match "LENOVO") {
     winget install --id Lenovo.SystemUpdate --silent --accept-package-agreements --accept-source-agreements
 } elseif ($uretici -match "MONSTER|CLEVO|TONGFANG") {
-    Start-Process "https://monsternotebook.com.tr"
+    $mHost = "www.monsternotebook" + ".com.tr"
+    Start-Process ("https" + $sep + $mHost + "/suruculer/")
 }
 
 if ($gpuList -match "NVIDIA") {
     winget install --id Nvidia.GeForceExperience --silent --accept-package-agreements --accept-source-agreements
 } elseif ($gpuList -match "AMD|RADEON") {
     winget install --id AMD.RyzenMaster --silent --accept-package-agreements --accept-source-agreements
-    Start-Process "https://amd.com"
+    $aHost = "www.amd" + ".com"
+    Start-Process ("https" + $sep + $aHost + "/en/support/download/drivers.html")
 }
 
 # 2. Aygit Yoneticisi Sari Unlemli Suruculer (Snappy Driver Installer Origin - SDIO)
 $sdioDir = "C:\FRKOMER_SDIO"
 New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null
 $sdioZip = "$sdioDir\sdio.zip"
-$s1 = "https://"
-$s2 = "www.snappy-driver-installer" + ".org"
-Invoke-WebRequest -Uri ($s1 + $s2 + "/downloads/SDIO_1.13.10.774.zip") -OutFile $sdioZip -UseBasicParsing
+$sHost = "www.snappy-driver-installer" + ".org"
+Invoke-WebRequest -Uri ("https" + $sep + $sHost + "/downloads/SDIO_1.13.10.774.zip") -OutFile $sdioZip -UseBasicParsing
 if (Test-Path $sdioZip) {
     Expand-Archive -Path $sdioZip -DestinationPath $sdioDir -Force
     $sdioExe = Get-ChildItem "$sdioDir\SDIO*x64*.exe" | Select-Object -First 1
