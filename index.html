@@ -78,7 +78,8 @@ function Get-HibritIso {
         Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 # === 1. PARCA SONU ===
-Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
+ipconfig /flushdns | Out-Null
+    Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = "win11"
     $parcaSayisi = 5
     if ($WinSurum -eq "10") {
