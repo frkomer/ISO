@@ -20,7 +20,8 @@ elseif ($sysCulture -like "fr-*") { $fidoLang = "French" }
 function Select-WinSurumVeDil {
     Write-Host "`n--- WINDOWS SURUM VE DIL SECIMI (Sistem Dili: $sysCulture) ---" -ForegroundColor Yellow
     $s = Read-Host "1 - Windows 11  |  2 - Windows 10  [Secim 1 veya 2, Varsayilan: 1]"
-    $win = if ($s -eq "2") { "10" } else { "11" }
+    $win = "11"
+    if ($s -eq "2") { $win = "10" }
     $d = Read-Host "Dil: [1] Otomatik ($fidoLang)  [2] Turkce  [3] English [Varsayilan: 1]"
     $dil = $fidoLang
     if ($d -eq "2") { $dil = "Turkish" }
@@ -59,8 +60,12 @@ function Get-HibritIso {
     }
 
     Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
-    $prefix = if ($WinSurum -eq "10") { "win10" } else { "win11" }
-    $parcaSayisi = if ($WinSurum -eq "10") { 4 } else { 5 }
+    $prefix = "win11"
+    $parcaSayisi = 5
+    if ($WinSurum -eq "10") {
+        $prefix = "win10"
+        $parcaSayisi = 4
+    }
     $g1 = "https://"
     $g2 = "github" + ".com"
     $baseUrl = $g1 + $g2 + "/frkomer/Bakim/releases/download/v2.0"
@@ -186,4 +191,3 @@ while ($true) {
             $diskNo = Read-Host "Formatlanacak USB Disk Numarasini (Number) girin"
             $onay = Read-Host "DIKKAT: Disk $diskNo tamamen silinecek! Onayliyor musunuz? (E/H)"
             if ($onay -eq "E" -or $onay -eq "e") {
-                Clear-Disk -Number $diskNo -RemoveData -Confirm:$false
