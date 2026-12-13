@@ -1,5 +1,5 @@
 # ==============================================================================
-# FRKOMER OTOMATIK FORMAT VE SISTEM KURULUM MOTORU (HIBRIT CANLI + YEDEK v2.0)
+# FRKOMER OTOMATIK FORMAT VE SISTEM KURULUM MOTORU (COK DILLI + YEDEK v2.0)
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -9,33 +9,46 @@ $isoDosya = "$workDir\WindowsSetup.iso"
 $setupDir = "$workDir\SetupFiles"
 New-Item -ItemType Directory -Force -Path $workDir, $setupDir | Out-Null
 
+# Musteri Bilgisayarinin Sistem Dilini Otomatik Algila
+$sysCulture = (Get-WinSystemLocale).Name
+$fidoLang = switch -Wildcard ($sysCulture) {
+    "tr-*" { "Turkish" }
+    "en-GB" { "English International" }
+    "en-*" { "English" }
+    "de-*" { "German" }
+    "ru-*" { "Russian" }
+    "ar-*" { "Arabic" }
+    "fr-*" { "French" }
+    default { "English" }
+}
+
 function Get-CanliMicrosoftIso {
-    param([string]$WinSurum)
+    param([string]$WinSurum, [string]$Dil)
     try {
-        Write-Host "`n[1. MOTOR] Microsoft resmi sunucularindan en guncel Windows $WinSurum ISO baglantisi aliniyor..." -ForegroundColor Cyan
+        Write-Host "`n[1. MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) ISO baglantisi aliniyor..." -ForegroundColor Cyan
         $fidoYol = "$env:TEMP\fido_engine.ps1"
         $fidoUrl = "https://" + "raw.githubusercontent" + ".com/pbatard/Fido/master/Fido.ps1"
         Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
-        $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang Turkish -Arch x64 -GetUrl
+        $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
         $link = $cikti | Where-Object { $_ -match "^https://.*\.iso" } | Select-Object -First 1
         if (-not $link) { return $false }
 
-        Write-Host "[1. MOTOR] Resmi baglanti bulundu, indirme baslatiliyor..." -ForegroundColor Green
+        Write-Host "[1. MOTOR] Resmi ($Dil) baglanti bulundu, indirme baslatiliyor..." -ForegroundColor Green
         Remove-Item $isoDosya -Force -ErrorAction SilentlyContinue
         & curl.exe -L --ssl-no-revoke --retry 3 $link -o $isoDosya
         if ((Test-Path $isoDosya) -and ((Get-Item $isoDosya).Length -gt 3GB)) {
-            Write-Host "[1. MOTOR] Resmi Windows $WinSurum ISO basariyla indirildi!" -ForegroundColor Green
+            Write-Host "[1. MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
             return $true
         }
     } catch {
-        Write-Host "[1. MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi veya IP sinirina takildi: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "[1. MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
     }
     return $false
 }
 
 function Get-GitHubYedekIso {
     param([string]$WinSurum)
-    Write-Host "`n[2. MOTOR] GitHub Yedek ISO deposuna (v2.0) geciliyor..." -ForegroundColor Cyan
+    Write-Host "`n[2. MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = if ($WinSurum -eq "10") { "win10" } else { "win11" }
     $parcaSayisi = if ($WinSurum -eq "10") { 4 } else { 5 }
     $p1 = "https://"
@@ -86,11 +99,16 @@ function Get-GitHubYedekIso {
 Clear-Host
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "   FRKOMER OTOMATIK FORMAT SISTEMI (WIN 11 / WIN 10)" -ForegroundColor White
+Write-Host "   Algilanan Sistem Dili: $sysCulture ($fidoLang)" -ForegroundColor Yellow
 Write-Host "==========================================================" -ForegroundColor Cyan
 $secim = Read-Host "Kurulacak Windows surumunu secin (11 veya 10) [Varsayilan: 11]"
 if ($secim -ne "10") { $secim = "11" }
 
-$isoHazir = Get-CanliMicrosoftIso -WinSurum $secim
+$dilSecim = Read-Host "ISO Dilini secin: [1] Otomatik ($fidoLang)  [2] Turkce  [3] English [Varsayilan: 1]"
+if ($dilSecim -eq "2") { $fidoLang = "Turkish" }
+elseif ($dilSecim -eq "3") { $fidoLang = "English" }
+
+$isoHazir = Get-CanliMicrosoftIso -WinSurum $secim -Dil $fidoLang
 if (-not $isoHazir) {
     $isoHazir = Get-GitHubYedekIso -WinSurum $secim
 }
@@ -113,7 +131,7 @@ Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsu
 
 $setupExe = "$setupDir\setup.exe"
 if (Test-Path $setupExe) {
-    Write-Host "[BASLATILIYOR] Windows $secim temiz kurulumu baslatiliyor..." -ForegroundColor Green
+    Write-Host "[BASLATILIYOR] Windows $secim ($fidoLang) temiz kurulumu baslatiliyor..." -ForegroundColor Green
     Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable /eula accept"
 } else {
     Write-Host "[HATA] setup.exe bulunamadi: $setupDir" -ForegroundColor Red
