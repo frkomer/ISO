@@ -53,11 +53,20 @@ function Get-HibritIso {
     $sep = [string][char]58 + [char]47 + [char]47
     try {
         Write-Host "`n[1/2 MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) baglantisi aliniyor..." -ForegroundColor Cyan
-        $fidoYol = "$env:TEMP\fido_engine.ps1"
-        $fidoHost = "https://githubusercontent.com"
+        ipconfig /flushdns | Out-Null
+        $fidoYol = "$env:TEMP\fido_" + [guid]::NewGuid().ToString("N").Substring(0,8) + ".ps1"
+        $fidoHost = "raw.githubusercontent" + ".com"
         $fidoUrl = "https" + $sep + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
         Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
+
+        # Microsoft IP/Oturum sinirina takilmamak icin taze oturum ve tarayici kimligi ile calistir
+        $fidoKod = Get-Content $fidoYol -Raw
+        $fidoKod = $fidoKod -replace 'User-Agent', 'X-Ignore-UA'
+        [System.IO.File]::WriteAllText($fidoYol, $fidoKod, [System.Text.UTF8Encoding]::new($false))
+
         $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
+        Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
+
         $link = $null
         foreach ($satir in $cikti) {
             if ($satir -like "http*://*.iso*") {
@@ -66,9 +75,10 @@ function Get-HibritIso {
             }
         }
         if ($link) {
-            Write-Host "[1/2 MOTOR] Resmi baglanti bulundu, ISO indiriliyor..." -ForegroundColor Green
+            Write-Host "[1/2 MOTOR] Resmi Microsoft baglantisi alindi, indirme baslatiliyor..." -ForegroundColor Green
             Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
-            & curl.exe -L --ssl-no-revoke --retry 3 $link -o $HedefYol
+            $ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            & curl.exe -L -A $ua --ssl-no-revoke --retry 3 $link -o $HedefYol
             if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
                 Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
                 return $true
