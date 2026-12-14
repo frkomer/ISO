@@ -53,13 +53,16 @@ function Select-WinSurumVeDil {
 function Get-HibritIso {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
     $sep = [string][char]58 + [char]47 + [char]47
+    $ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    # 1A MOTORU: Canli Microsoft Web API (Taze GUID ile IP/Oturum Engel Asimi)
     try {
-        Write-Host "`n[1/2 MOTOR] Microsoft resmi sunucularindan Windows $WinSurum ($Dil) baglantisi aliniyor..." -ForegroundColor Cyan
+        Write-Host "`n[1/2 MOTOR - A] Microsoft resmi web sunucusundan Windows $WinSurum ($Dil) isteniyor..." -ForegroundColor Cyan
         $yeniGuid = [guid]::NewGuid().ToString()
         $fidoYol = "$env:TEMP\fido_" + $yeniGuid.Substring(0,8) + ".ps1"
         $fidoHost = "raw.githubusercontent" + ".com"
         $fidoUrl = "https" + $sep + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
-        Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
+        Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 20
 
         $fidoKod = Get-Content $fidoYol -Raw
         $fidoKod = $fidoKod -replace '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', $yeniGuid
@@ -70,26 +73,85 @@ function Get-HibritIso {
 
         $link = $null
         foreach ($satir in $cikti) {
-            if ($satir -like "http*://*.iso*") {
-                $link = $satir.Trim()
-                break
-            }
+            if ($satir -like "http*://*.iso*") { $link = $satir.Trim(); break }
         }
         if ($link) {
-            Write-Host "[1/2 MOTOR] Resmi Microsoft baglantisi alindi, indirme baslatiliyor..." -ForegroundColor Green
-            Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
-            $ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            & curl.exe -L -A $ua --ssl-no-revoke --retry 3 $link -o $HedefYol
+            Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi, kaldigi yerden devam destekli indiriliyor..." -ForegroundColor Green
+            & curl.exe -L -C - -A $ua --ssl-no-revoke --retry 5 --retry-delay 3 $link -o $HedefYol
             if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
                 Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
                 return $true
             }
         }
+    } catch {}
+
+    # 1B MOTORU: IP Engelsiz Resmi Microsoft MCT/ESD Katalog Sunucusu
+    try {
+        Write-Host "[1/2 MOTOR - B] IP Engelsiz Resmi Microsoft MCT/ESD sunucusuna baglaniliyor..." -ForegroundColor Cyan
+        $langKod = switch ($Dil) {
+            "Turkish" { "tr-tr" }
+            "English International" { "en-gb" }
+            "Arabic" { "ar-sa" }
+            "Russian" { "ru-ru" }
+            "German" { "de-de" }
+            "French" { "fr-fr" }
+            "Ukrainian" { "uk-ua" }
+            default { "en-us" }
+        }
+        $mctHost = "go.microsoft" + ".com"
+        $cabUrl = if ($WinSurum -eq "10") {
+            "https" + $sep + $mctHost + "/fwlink/?LinkId=841361"
+        } else {
+            "https" + $sep + $mctHost + "/fwlink/?LinkId=2156292"
+        }
+
+        $esdWork = "$workDir\ESD_MCT"
+        New-Item -ItemType Directory -Force -Path $esdWork | Out-Null
+        $cabDosya = "$esdWork\products.cab"
+        & curl.exe -L -A $ua --ssl-no-revoke --retry 3 $cabUrl -o $cabDosya
+        if (Test-Path $cabDosya) {
+            expand.exe $cabDosya "$esdWork\products.xml" | Out-Null
+            [xml]$xml = Get-Content "$esdWork\products.xml"
+            $esdNode = $xml.MCT.Catalogs.Catalog.PublishedMedia.Files.File | Where-Object {
+                $_.LanguageCode -eq $langKod -and $_.Architecture -eq "x64" -and $_.Edition -match "CLIENTCONSUMER"
+            } | Select-Object -First 1
+
+            if ($esdNode -and $esdNode.FilePath) {
+                $esdUrl = $esdNode.FilePath
+                $esdDosya = "$esdWork\install.esd"
+                Write-Host "[1/2 MOTOR - B] Resmi Microsoft ESD bulundu ($langKod), kesinti korumali indiriliyor..." -ForegroundColor Green
+                & curl.exe -L -C - -A $ua --ssl-no-revoke --retry 5 --retry-delay 3 $esdUrl -o $esdDosya
+                if ((Test-Path $esdDosya) -and ((Get-Item $esdDosya).Length -gt 2.5GB)) {
+                    Write-Host "[1/2 MOTOR - B] Resmi ESD indirildi, bootable ISO yapisina donusturuluyor..." -ForegroundColor Cyan
+                    $isoRoot = "$esdWork\ISORoot"
+                    Remove-Item $isoRoot -Recurse -Force -ErrorAction SilentlyContinue
+                    New-Item -ItemType Directory -Force -Path "$isoRoot\sources" | Out-Null
+                    dism.exe /Apply-Image /ImageFile:$esdDosya /Index:1 /ApplyDir:$isoRoot | Out-Null
+                    Copy-Item -Path $esdDosya -Destination "$isoRoot\sources\install.esd" -Force
+                    $oscdimg = "$env:SystemRoot\System32\oscdimg.exe"
+                    if (-not (Test-Path $oscdimg)) {
+                        $ghOsc = "github" + ".com"
+                        Invoke-WebRequest -Uri ("https" + $sep + $ghOsc + "/pbatard/rufus/raw/master/res/loc/oscdimg.exe") -OutFile "$esdWork\oscdimg.exe" -UseBasicParsing -ErrorAction SilentlyContinue
+                        if (Test-Path "$esdWork\oscdimg.exe") { $oscdimg = "$esdWork\oscdimg.exe" }
+                    }
+                    if (Test-Path $oscdimg) {
+                        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+                        & $oscdimg -m -o -u2 -udfver102 -bootdata:2#p0,e,b"$isoRoot\boot\etfsboot.com"#pEF,e,b"$isoRoot\efi\microsoft\boot\efisys.bin" $isoRoot $HedefYol | Out-Null
+                        if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
+                            Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
+                            Write-Host "[1/2 MOTOR - B] Resmi Windows $WinSurum ($Dil) ISO hazirlandi!" -ForegroundColor Green
+                            return $true
+                        }
+                    }
+                }
+            }
+        }
+        Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
     } catch {
-        Write-Host "[1/2 MOTOR UYARI] Canli Microsoft sunucusu yanit vermedi: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "[1/2 MOTOR UYARI] Dusuk hiz veya baglanti siniri nedeniyle GitHub Kurtarma Deposuna geciliyor..." -ForegroundColor Yellow
     }
 # === 1. PARCA SONU ===
-    Write-Host "`n[2/2 MOTOR] GitHub Yedek ISO deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
+    Write-Host "`n[2/2 MOTOR] GitHub Kurtarma Deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
     $prefix = "win11"
     $parcaSayisi = 5
     if ($WinSurum -eq "10") {
@@ -100,11 +162,10 @@ function Get-HibritIso {
     $baseUrl = "https" + $sep + $ghHost + "/frkomer/Bakim/releases/download/v2.0"
 
     $parcaDir = "$workDir\Parcalar"
-    Remove-Item $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $parcaDir | Out-Null
 
     try {
-        $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 20).Content
+        $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 25).Content
         if ($rawHash -is [byte[]]) {
             $rawHash = [System.Text.Encoding]::UTF8.GetString($rawHash)
         }
@@ -113,8 +174,8 @@ function Get-HibritIso {
         for ($i = 1; $i -le $parcaSayisi; $i++) {
             $parcaAd = $prefix + "_part0" + $i + ".bin"
             $hedefParca = "$parcaDir\$parcaAd"
-            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd..." -ForegroundColor Cyan
-            & curl.exe -L --ssl-no-revoke --retry 5 "$baseUrl/$parcaAd" -o $hedefParca
+            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd (Kesinti Korumali)..." -ForegroundColor Cyan
+            & curl.exe -L -C - --ssl-no-revoke --retry 8 --retry-delay 3 "$baseUrl/$parcaAd" -o $hedefParca
             if (-not (Test-Path $hedefParca) -or ((Get-Item $hedefParca).Length -lt 1MB)) {
                 throw "Parca indirilemedi: $parcaAd"
             }
@@ -412,3 +473,4 @@ while ($true) {
     }
 }
 # === 3. PARCA SONU ===
+
