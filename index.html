@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 5)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 6)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.2 rev. 6: harici hedef FAT32 ve 4 GB ustu dosya varsa 'NTFS'ye donusturulsun mu?' sorulur (convert; dosyalar silinmez).
   - v1.2 rev. 5: C:'de yedek icin yer yetmezse harici disk/USB'ye yonlendirme sorulur (E ise harici hedef secimine gecer).
   - v1.2 rev. 4: yedek menusunde sistem diskindeki D:/E: gibi diger bolumlerin TUM icerigi de (bolum bazinda E/H) yedeklenebilir.
   - v1.2 rev. 3: secenek 3'te formattan once YEDEK menusu (yedeksiz / C:\FRKOMER_Yedek / harici disk-USB); yalniz kopyalar, dogrulanmadan format onayi sorulmaz.
@@ -960,10 +961,27 @@ function Invoke-YedekMenusu {
             return "IPTAL"
         }
         if ($secilen.FS -eq "FAT32") {
+            $buyuk = $null
             foreach ($k in $kaynaklar) {
                 $buyuk = Get-ChildItem -LiteralPath $k.Yol -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length -ge 4GB } | Select-Object -First 1
-                if ($buyuk) {
-                    Write-Host "[HATA] Hedef FAT32; 4 GB ustu dosya var ($($buyuk.FullName)). FAT32'ye sigmaz, NTFS/exFAT bir disk kullanin." -ForegroundColor Red
+                if ($buyuk) { break }
+            }
+            if ($buyuk) {
+                Write-Host "`n[UYARI] $($secilen.Harf): FAT32 bicimli, 4 GB'tan buyuk dosya sigmaz (ornek: $($buyuk.Name))." -ForegroundColor Yellow
+                Write-Host "Cozum: $($secilen.Harf): NTFS'ye DONUSTURULUR. Icindeki dosyalar SILINMEZ (bicimlendirme degil, donusturme)." -ForegroundColor Yellow
+                Write-Host "Not: NTFS bellek TV/yazici/kamera gibi cihazlarda okunmayabilir; Windows'ta sorunsuzdur." -ForegroundColor DarkYellow
+                $don = (Read-Host "$($secilen.Harf): NTFS'ye donusturulsun mu? (E/H)").Trim()
+                if ($don -ne "E" -and $don -ne "e") { Write-Host "Donusturme istenmedi; yedek alinmadi, hicbir sey silinmedi." -ForegroundColor Yellow; return "IPTAL" }
+                Write-Host "Donusturuluyor (bellegi cikarmayin)..." -ForegroundColor Cyan
+                try { ($secilen.Etiket | & convert.com "$($secilen.Harf):" /fs:ntfs /x) | Out-Null } catch {}
+                $vy = Get-Volume -DriveLetter $secilen.Harf -ErrorAction SilentlyContinue
+                if ($vy -and $vy.FileSystem -eq "NTFS") {
+                    Write-Host "[TAMAM] $($secilen.Harf): artik NTFS." -ForegroundColor Green
+                    $secilen.FS = "NTFS"
+                    $secilen.BosBayt = [int64]$vy.SizeRemaining
+                    if ($secilen.BosBayt -lt $gerekli) { Write-Host "[HATA] Donusturme sonrasi yer yetmiyor." -ForegroundColor Red; return "IPTAL" }
+                } else {
+                    Write-Host "[HATA] Donusturulemedi. Baska bir disk/USB secin ya da bellegin icini bos NTFS/exFAT bir diske tasiyin. Hicbir sey silinmedi." -ForegroundColor Red
                     return "IPTAL"
                 }
             }
