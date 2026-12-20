@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 3)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 4)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.2 rev. 4: yedek menusunde sistem diskindeki D:/E: gibi diger bolumlerin TUM icerigi de (bolum bazinda E/H) yedeklenebilir.
   - v1.2 rev. 3: secenek 3'te formattan once YEDEK menusu (yedeksiz / C:\FRKOMER_Yedek / harici disk-USB); yalniz kopyalar, dogrulanmadan format onayi sorulmaz.
   - v1.2 rev. 2: OEM anahtarli bilgisayarlarda SetupComplete atlanirsa ikinci tetik (Baslangic klasoru) + cift calisma kilidi, Fido hata metni gorunur, GPU: marka PC'de nvidia.com acilmaz + NVIDIA Kontrol Paneli, Windows.old bilgisi.
   - v1.2: 0 = bir ust menu, 99 = dogrudan ana menu (Control Center); ISO menusunde 0/99 ana menuye doner (pencereyi kapatmaz).
@@ -818,6 +819,22 @@ function Get-YedekKaynaklari {
     return $liste
 }
 
+# Sistem diskindeki (C:'nin bulundugu fiziksel disk) DIGER harfli bolumler: D:, E: ... Baska fiziksel diskler dahil edilmez.
+function Get-DigerBolumler {
+    $liste = New-Object System.Collections.ArrayList
+    try {
+        $sysHarf = $env:SystemDrive.TrimEnd(":")
+        $sysPart = Get-Partition -DriveLetter $sysHarf -ErrorAction Stop
+        foreach ($p in @(Get-Partition -DiskNumber $sysPart.DiskNumber -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and ([string]$_.DriveLetter -ne $sysHarf) })) {
+            $v = Get-Volume -DriveLetter $p.DriveLetter -ErrorAction SilentlyContinue
+            if ($v -and $v.FileSystem -and ($v.FileSystemLabel -ne "VTOYEFI") -and ($v.FileSystemLabel -ne "Ventoy")) {
+                [void]$liste.Add([pscustomobject]@{ Harf = [string]$p.DriveLetter; Etiket = [string]$v.FileSystemLabel; FS = [string]$v.FileSystem; Kullanilan = [int64]($v.Size - $v.SizeRemaining) })
+            }
+        }
+    } catch {}
+    return $liste
+}
+
 function Get-KlasorBoyut([string]$Yol) {
     $t = [int64]0
     try {
@@ -844,12 +861,14 @@ function Get-HariciHedefler {
 }
 
 # Bir klasoru kopyalar ve DOGRULAR. Dogrulama: ayni robocopy komutu liste modunda (/L); kopyalanacak/uyusmayan/hatali dosya kalmamali.
-function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu) {
+function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bool]$Bolum = $false) {
     New-Item -ItemType Directory -Force -Path $Hedef | Out-Null
-    & robocopy.exe $Kaynak $Hedef /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /NJS "/LOG+:$LogYolu" | Out-Null
+    $ek = @()
+    if ($Bolum) { $ek = @("/XD", "System Volume Information", '$RECYCLE.BIN', "/XF", "pagefile.sys", "hiberfil.sys", "swapfile.sys") }
+    & robocopy.exe $Kaynak $Hedef /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /NJS "/LOG+:$LogYolu" @ek | Out-Null
     $kod = $LASTEXITCODE
     if ($kod -ge 8) { return $false }
-    & robocopy.exe $Kaynak $Hedef /E /XJ /L /R:0 /W:0 /NP /NFL /NDL /NJH /NJS | Out-Null
+    & robocopy.exe $Kaynak $Hedef /E /XJ /L /R:0 /W:0 /NP /NFL /NDL /NJH /NJS @ek | Out-Null
     $kod2 = $LASTEXITCODE
     return (($kod2 -band 29) -eq 0)
 }
@@ -876,10 +895,18 @@ function Invoke-YedekMenusu {
         if ($o -eq "E" -or $o -eq "e") { return "YOK" }
         return "IPTAL"
     }
+    $digerler = @(Get-DigerBolumler)
+    foreach ($d in $digerler) {
+        Write-Host ("`nBu diskte baska bolum var: {0}:  {1}  [{2}]  dolu {3} GB" -f $d.Harf, $d.Etiket, $d.FS, [math]::Round($d.Kullanilan / 1GB, 1)) -ForegroundColor Yellow
+        $o = (Read-Host "$($d.Harf): bolumunun TUM icerigi de yedeklensin mi? (E/H)").Trim()
+        if ($o -eq "E" -or $o -eq "e") {
+            $kaynaklar += [pscustomobject]@{ Kullanici = "Bolum_$($d.Harf)"; Klasor = "Tum"; Yol = "$($d.Harf):\"; Bolum = $true; Boyut = $d.Kullanilan }
+        }
+    }
     Write-Host "`nYedeklenecek klasorler hesaplaniyor (biraz surebilir)..." -ForegroundColor Cyan
     $toplam = [int64]0
     foreach ($k in $kaynaklar) {
-        $b = Get-KlasorBoyut $k.Yol
+        if ($k.Bolum) { $b = [int64]$k.Boyut } else { $b = Get-KlasorBoyut $k.Yol }
         $toplam += $b
         Write-Host ("   {0} \ {1} : {2} GB" -f $k.Kullanici, $k.Klasor, [math]::Round($b / 1GB, 2)) -ForegroundColor White
     }
@@ -919,6 +946,10 @@ function Invoke-YedekMenusu {
             $secilen = [pscustomobject]@{ Harf = $sec; Etiket = [string]$v.FileSystemLabel; FS = [string]$v.FileSystem; BosBayt = [int64]$v.SizeRemaining; Disk = "(elle girildi)" }
         }
         if (-not $secilen) { Write-Host "Gecersiz secim." -ForegroundColor Red; return "IPTAL" }
+        if (@($digerler | Where-Object { $_.Harf -eq $secilen.Harf }).Count -gt 0) {
+            Write-Host "[HATA] $($secilen.Harf): sistem diskindeki bir bolum; yedek ayri bir harici diske alinmali (bolumler ileride birlestirilirse yedek de silinirdi)." -ForegroundColor Red
+            return "IPTAL"
+        }
         $gerekli = [int64]($toplam * 1.05) + [int64](200MB)
         if ($secilen.BosBayt -lt $gerekli) {
             Write-Host ("[HATA] Hedefte yer yetmiyor. Bos: {0} GB, gereken: {1} GB." -f [math]::Round($secilen.BosBayt / 1GB, 1), [math]::Round($gerekli / 1GB, 1)) -ForegroundColor Red
@@ -945,7 +976,7 @@ function Invoke-YedekMenusu {
     foreach ($k in $kaynaklar) {
         $hedef = Join-Path $kok ($k.Kullanici + "\" + $k.Klasor)
         Write-Host "Kopyalaniyor ve dogrulaniyor: $($k.Kullanici) \ $($k.Klasor) ..." -ForegroundColor Cyan
-        if (Copy-YedekKlasor -Kaynak $k.Yol -Hedef $hedef -LogYolu $log) {
+        if (Copy-YedekKlasor -Kaynak $k.Yol -Hedef $hedef -LogYolu $log -Bolum ([bool]$k.Bolum)) {
             Write-Host "   TAMAM" -ForegroundColor Green
         } else {
             Write-Host "   [HATA] Kopyalama/dogrulama basarisiz: $($k.Yol)" -ForegroundColor Red
