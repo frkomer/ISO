@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 4)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 5)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.2 rev. 5: C:'de yedek icin yer yetmezse harici disk/USB'ye yonlendirme sorulur (E ise harici hedef secimine gecer).
   - v1.2 rev. 4: yedek menusunde sistem diskindeki D:/E: gibi diger bolumlerin TUM icerigi de (bolum bazinda E/H) yedeklenebilir.
   - v1.2 rev. 3: secenek 3'te formattan once YEDEK menusu (yedeksiz / C:\FRKOMER_Yedek / harici disk-USB); yalniz kopyalar, dogrulanmadan format onayi sorulmaz.
   - v1.2 rev. 2: OEM anahtarli bilgisayarlarda SetupComplete atlanirsa ikinci tetik (Baslangic klasoru) + cift calisma kilidi, Fido hata metni gorunur, GPU: marka PC'de nvidia.com acilmaz + NVIDIA Kontrol Paneli, Windows.old bilgisi.
@@ -918,11 +919,14 @@ function Invoke-YedekMenusu {
         $bos = [int64](Get-PSDrive C).Free
         $gerekli = $toplam + [int64](40GB)
         if ($bos -lt $gerekli) {
-            Write-Host ("[HATA] C: icinde yedek icin yer yetmiyor. Bos: {0} GB, gereken (yedek + kurulum payi 40 GB): {1} GB." -f [math]::Round($bos / 1GB, 1), [math]::Round($gerekli / 1GB, 1)) -ForegroundColor Red
-            return "IPTAL"
+            Write-Host ("[UYARI] C: icinde yedek icin yer yetmiyor. Bos: {0} GB, gereken (yedek + kurulum payi 40 GB): {1} GB." -f [math]::Round($bos / 1GB, 1), [math]::Round($gerekli / 1GB, 1)) -ForegroundColor Yellow
+            $yon = (Read-Host "Yedek harici diske / USB bellege yonlendirilsin mi? (E/H)").Trim()
+            if ($yon -eq "E" -or $yon -eq "e") { $y = "3" } else { return "IPTAL" }
+        } else {
+            $kok = "C:\FRKOMER_Yedek\$zaman"
         }
-        $kok = "C:\FRKOMER_Yedek\$zaman"
-    } else {
+    }
+    if ($y -eq "3") {
         $hedefler = @(Get-HariciHedefler)
         Write-Host "`n--- TAKILI HARICI DISKLER / USB ---" -ForegroundColor Cyan
         if ($hedefler.Count -eq 0) { Write-Host "   (USB olarak algilanan disk yok)" -ForegroundColor Yellow }
