@@ -1,33 +1,104 @@
+#Requires -Version 5.1
+<#
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.1
+  - Menu basliklari ve secenek adlari degismedi.
+  - Motorlar: A = Microsoft (Fido), B = Microsoft ESD (SHA1 dogrulamali), C = GitHub yedek (SHA-256 dogrulamali).
+  - Secenek 3 (temiz kurulum) FORMAT yazdirmadan baslamaz. USB secenegi sadece listedeki USB diskleri kabul eder.
+  - Dosya sadece ASCII icerir. ILK TESTI MUTLAKA SANAL MAKINEDE YAPIN.
+#>
+
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = 'SilentlyContinue'
 
-$workDir = "C:\FRKOMER_Kurulum"
-$isoDosya = "$workDir\WindowsSetup.iso"
-$setupDir = "$workDir\SetupFiles"
-$driverDir = "C:\FRKOMER_Driver_Yedek"
+$wpAdmin = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $wpAdmin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host "[HATA] Bu arac Yonetici olarak calistirilmali (PowerShell'e sag tik > Yonetici olarak calistir)." -ForegroundColor Red
+    return
+}
+
+# ----------------------------- AYARLAR -----------------------------
+$workDir     = "C:\FRKOMER_Kurulum"
+$isoDosya    = "$workDir\WindowsSetup.iso"
+$setupDir    = "$workDir\SetupFiles"
+$mediaFolder = "$workDir\MediaFolder"
+$driverDir   = "C:\FRKOMER_Driver_Yedek"
+# SDIO: kendi GitHub release dosyaniz (v1.0). Bos birakirsaniz SDIO adimi atlanir.
+$SdioUrl  = "https://github.com/frkomer/Bakim/releases/download/v1.0/SDIO.zip"
+$SdioArgs = "-autoinstall -autoclose"    # SDIO surumunuzun belgelerine gore dogrulayin
+# TEST MODU: $true iken motor secimi sorulur (A/B/C). Gercek musteri isinde $false yapin.
+$TestModu = $true
+$UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+# -------------------------------------------------------------------
+
 New-Item -ItemType Directory -Force -Path $workDir, $setupDir | Out-Null
+$script:MedyaKlasor = $null
 
-$sysCulture = (Get-WinSystemLocale).Name
+# Kurulu Windows arayuz dili; olmazsa sistem yerel ayarina don.
+$sysCulture = ""
+try { $sysCulture = [System.Globalization.CultureInfo]::InstalledUICulture.Name } catch {}
+if (-not $sysCulture) { try { $sysCulture = (Get-WinSystemLocale).Name } catch {} }
+if (-not $sysCulture) { $sysCulture = "en-US" }
 $fidoLang = "English"
-if ($sysCulture -like "tr-*") { $fidoLang = "Turkish" }
-elseif ($sysCulture -eq "en-GB") { $fidoLang = "English International" }
-elseif ($sysCulture -like "en-*") { $fidoLang = "English" }
-elseif ($sysCulture -like "ar-*") { $fidoLang = "Arabic" }
-elseif ($sysCulture -like "ru-*") { $fidoLang = "Russian" }
-elseif ($sysCulture -like "de-*") { $fidoLang = "German" }
-elseif ($sysCulture -like "fr-*") { $fidoLang = "French" }
-elseif ($sysCulture -like "uk-*") { $fidoLang = "Ukrainian" }
+if     ($sysCulture -like "tr-*")  { $fidoLang = "Turkish" }
+elseif ($sysCulture -eq   "en-GB") { $fidoLang = "English International" }
+elseif ($sysCulture -like "en-*")  { $fidoLang = "English" }
+elseif ($sysCulture -like "ar-*")  { $fidoLang = "Arabic" }
+elseif ($sysCulture -like "ru-*")  { $fidoLang = "Russian" }
+elseif ($sysCulture -like "de-*")  { $fidoLang = "German" }
+elseif ($sysCulture -like "fr-*")  { $fidoLang = "French" }
+elseif ($sysCulture -like "uk-*")  { $fidoLang = "Ukrainian" }
+
+# ----------------------------- YARDIMCILAR -----------------------------
+function Duraklat { Read-Host "`nDevam etmek icin Enter'a basin" | Out-Null }
+
+# Pencereye tiklayinca (QuickEdit/"Sec" modu) cikti donar ve indirme durur. Bunu kapatir.
+function Disable-QuickEdit {
+    try {
+        if (-not ('FrkCon' -as [type])) {
+            Add-Type -ErrorAction Stop -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class FrkCon {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int nStdHandle);
+    [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+    [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+}
+"@
+        }
+        $h = [FrkCon]::GetStdHandle(-10)
+        [uint32]$mod = 0
+        if ([FrkCon]::GetConsoleMode($h, [ref]$mod)) {
+            $yeni = [uint32](([int64]$mod -band 0xFFFFFFBF) -bor 0x80)
+            [void][FrkCon]::SetConsoleMode($h, $yeni)
+        }
+    } catch {}
+}
+Disable-QuickEdit
+
+# Gercek baglanti testi: ad cozme + TCP 443 (ping engelli aglarda da calisir).
+function Test-Baglanti {
+    foreach ($h in @("github.com", "www.microsoft.com", "www.google.com")) {
+        try {
+            $tcp = New-Object System.Net.Sockets.TcpClient
+            $ar = $tcp.BeginConnect($h, 443, $null, $null)
+            $ok = $ar.AsyncWaitHandle.WaitOne(5000, $false)
+            $bagli = ($ok -and $tcp.Connected)
+            $tcp.Close()
+            if ($bagli) { return $true }
+        } catch {}
+    }
+    return $false
+}
 
 function Wait-Internet {
     $uyariVerildi = $false
     while ($true) {
-        $p1 = Test-Connection -ComputerName "1.1.1.1" -Count 1 -Quiet -ErrorAction SilentlyContinue
-        $p2 = if (-not $p1) { Test-Connection -ComputerName "8.8.8.8" -Count 1 -Quiet -ErrorAction SilentlyContinue } else { $true }
-        if ($p1 -or $p2) {
+        if (Test-Baglanti) {
             if ($uyariVerildi) {
                 Clear-DnsClientCache -ErrorAction SilentlyContinue
                 Start-Sleep -Seconds 2
-                Write-Host "`n[AG OK] Superbox baglantisi geri geldi, kaldigi yerden devam ediliyor..." -ForegroundColor Green
+                Write-Host "`n[AG OK] Baglanti geri geldi, kaldigi yerden devam ediliyor..." -ForegroundColor Green
             }
             break
         }
@@ -37,19 +108,59 @@ function Wait-Internet {
     }
 }
 
+# Kucuk dosyanin aslinda bir HTML hata sayfasi olup olmadigini anlar (GitHub "Page not found" vb.)
+function Test-HtmlDosya([string]$Yol) {
+    try {
+        $f = Get-Item $Yol
+        if ($f.Length -gt 5MB) { return $false }
+        $b = New-Object byte[] 256
+        $fs = [System.IO.File]::OpenRead($Yol)
+        try { $n = $fs.Read($b, 0, 256) } finally { $fs.Close() }
+        $t = [System.Text.Encoding]::ASCII.GetString($b, 0, $n).ToLower()
+        return [bool]($t -match '<!doctype html|<html')
+    } catch { return $false }
+}
+
+# Kesintiye dayanikli indirme: curl --retry KULLANILMAZ (indirileni atiyor); kendi dongu ile -C - kaldigi yerden devam eder.
+# BeklenenBoyut verilirse dosya tam o boyuta ulasana kadar devam eder; HTML hata sayfasi dosya sayilmaz.
 function Invoke-ResilientDownload {
-    param([string]$Url, [string]$OutFile, [string]$UserAgent = "Mozilla/5.0")
-    for ($deneme = 1; $deneme -le 25; $deneme++) {
+    param([string]$Url, [string]$OutFile, [string]$UserAgent = "Mozilla/5.0", [int64]$BeklenenBoyut = 0, [int]$MaxDeneme = 25)
+    $httpHata = 0
+    for ($deneme = 1; $deneme -le $MaxDeneme; $deneme++) {
         Wait-Internet
-        & curl.exe -L -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 512 --speed-time 30 $Url -o $OutFile
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $OutFile)) {
-            return $true
+        if ($BeklenenBoyut -gt 0 -and (Test-Path $OutFile)) {
+            $mevcut = (Get-Item $OutFile).Length
+            if ($mevcut -eq $BeklenenBoyut) { return $true }
+            if ($mevcut -gt $BeklenenBoyut) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
         }
-        Write-Host "`n[SUPERBOX UYARI] Aktarim duraksadi (Deneme $deneme/25), baglanti yenilenip kaldigi bayttan devam ediliyor..." -ForegroundColor Yellow
+        & curl.exe -L -f -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 1024 --speed-time 120 $Url -o $OutFile
+        $kod = $LASTEXITCODE
+        if ($kod -eq 0 -and (Test-Path $OutFile)) {
+            if (Test-HtmlDosya $OutFile) {
+                Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+                Write-Host "   Indirilen dosya bir hata sayfasi cikti, tekrar deneniyor..." -ForegroundColor DarkYellow
+            } elseif ($BeklenenBoyut -gt 0 -and (Get-Item $OutFile).Length -ne $BeklenenBoyut) {
+                Write-Host "   Boyut henuz tamam degil, devam ediliyor..." -ForegroundColor DarkYellow
+            } else {
+                return $true
+            }
+        }
+        # 22 = sunucu hata kodu verdi (404/403 vb.); art arda 3 kez ise vazgec
+        if ($kod -eq 22) { $httpHata++ } else { $httpHata = 0 }
+        if ($httpHata -ge 3) { return $false }
+        # 33 = devam (range) kabul edilmedi: yarim dosyayi sil, bastan basla
+        if ($kod -eq 33 -and (Test-Path $OutFile)) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
+        Write-Host ("`n[SUPERBOX UYARI] Aktarim duraksadi (curl kodu {0}, deneme {1}/{2}), kaldigi bayttan devam ediliyor..." -f $kod, $deneme, $MaxDeneme) -ForegroundColor Yellow
         Clear-DnsClientCache -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 4
+        Start-Sleep -Seconds ([Math]::Min(3 * $deneme, 15))
     }
     return $false
+}
+
+function Invoke-Dism {
+    param([string[]]$DismArgs)
+    & dism.exe @DismArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "DISM hatasi (kod: $LASTEXITCODE): $($DismArgs -join ' ')" }
 }
 
 function Select-WinSurumVeDil {
@@ -84,275 +195,552 @@ function Select-WinSurumVeDil {
     return @{ Win = $win; Dil = $dil }
 }
 
-function Get-HibritIso {
-    param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
-    $proto = "https" + [char]58 + [char]47 + [char]47
-    $ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    Wait-Internet
+# ----------------------------- ISO MOTORLARI -----------------------------
 
-    # 1A MOTORU: Canli Microsoft Web API (Superbox IP Degisimine Karsi Link Yenilemeli)
+# TEST modunda hangi motorun denenecegini sor (musteri modunda hep otomatik)
+function Get-MotorSecim {
+    if (-not $TestModu) { return "" }
+    $m = (Read-Host "TEST: motor sec (Enter = otomatik, A = Microsoft/Fido, B = Microsoft ESD, C = GitHub yedek)").Trim().ToUpper()
+    if ($m -eq "A" -or $m -eq "B" -or $m -eq "C") { return $m }
+    return ""
+}
+
+# MOTOR A: Fido ile Microsoft'un o anki guncel resmi ISO baglantisi
+function Get-IsoFido {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
+    $fidoYol = Join-Path $env:TEMP ("fido_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
     try {
         Write-Host "`n[1/2 MOTOR - A] Microsoft resmi web sunucusundan Windows $WinSurum ($Dil) isteniyor..." -ForegroundColor Cyan
-        for ($tur = 1; $tur -le 3; $tur++) {
-            Wait-Internet
-            $yeniGuid = [guid]::NewGuid().ToString()
-            $fidoYol = "$env:TEMP\fido_" + $yeniGuid.Substring(0,8) + ".ps1"
-            $fidoHost = "raw.githubusercontent" + ".com"
-            $fidoUrl = $proto + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
-            Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
-
-            $fidoKod = Get-Content $fidoYol -Raw
-            $fidoKod = $fidoKod -replace '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', $yeniGuid
-            [System.IO.File]::WriteAllText($fidoYol, $fidoKod, [System.Text.UTF8Encoding]::new($false))
-
-            $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
+        $fidoOk = Invoke-ResilientDownload -Url "https://raw.githubusercontent.com/pbatard/Fido/master/Fido.ps1" -OutFile $fidoYol -UserAgent $UA -MaxDeneme 3
+        if (-not $fidoOk) {
+            Write-Host "[1/2 MOTOR - A] Fido ana kaynaktan alinamadi, GitHub yedeginden deneniyor..." -ForegroundColor Yellow
             Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
-
-            $link = $null
-            foreach ($satir in $cikti) {
-                if ($satir -like "http*://*.iso*") { $link = $satir.Trim(); break }
-            }
-            if ($link) {
-                Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi (Tur $tur/3), Superbox korumali indiriliyor..." -ForegroundColor Green
-                $ok = Invoke-ResilientDownload -Url $link -OutFile $HedefYol -UserAgent $ua
-                if ($ok -and (Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
-                    Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
-                    return $true
-                }
-            }
+            $fidoOk = Invoke-ResilientDownload -Url "https://github.com/frkomer/Bakim/releases/download/v1.0/Fido.ps1" -OutFile $fidoYol -UserAgent $UA -MaxDeneme 3
         }
-    } catch {}
-
-    # 1B MOTORU: IP Engelsiz Resmi Microsoft MCT/ESD Katalog Sunucusu
-    try {
-        Write-Host "[1/2 MOTOR - B] IP Engelsiz Resmi Microsoft MCT/ESD sunucusuna baglaniliyor..." -ForegroundColor Cyan
-        $langKod = switch ($Dil) {
-            "Turkish" { "tr-tr" }
-            "English International" { "en-gb" }
-            "Arabic" { "ar-sa" }
-            "Russian" { "ru-ru" }
-            "German" { "de-de" }
-            "French" { "fr-fr" }
-            "Ukrainian" { "uk-ua" }
-            default { "en-us" }
+        if (-not $fidoOk) { throw "Fido betigi indirilemedi." }
+        $link = $null
+        for ($tur = 1; $tur -le 2 -and -not $link; $tur++) {
+            $cikti = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
+            $link = $cikti | Where-Object { $_ -match '^https://\S+' } | Select-Object -First 1
+            if (-not $link -and $tur -lt 2) { Start-Sleep -Seconds 5 }
         }
-        $mctHost = "go.microsoft" + ".com"
-        $cabUrl = if ($WinSurum -eq "10") {
-            $proto + $mctHost + "/fwlink/?LinkId=841361"
-        } else {
-            $proto + $mctHost + "/fwlink/?LinkId=2156292"
+        if (-not $link) { Write-Host "[1/2 MOTOR - A] Baglanti alinamadi (IP/oturum engeli olabilir)." -ForegroundColor Yellow; return $false }
+        Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi, indiriliyor (kaldigi yerden devam eder)..." -ForegroundColor Green
+        $ok = Invoke-ResilientDownload -Url $link.Trim() -OutFile $HedefYol -UserAgent $UA
+        if ($ok -and (Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
+            Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
+            return $true
         }
-
-        $esdWork = "$workDir\ESD_MCT"
-        New-Item -ItemType Directory -Force -Path $esdWork | Out-Null
-        $cabDosya = "$esdWork\products.cab"
-        if (Invoke-ResilientDownload -Url $cabUrl -OutFile $cabDosya -UserAgent $ua) {
-            expand.exe $cabDosya "$esdWork\products.xml" | Out-Null
-            [xml]$xml = Get-Content "$esdWork\products.xml"
-            $esdNode = $xml.MCT.Catalogs.Catalog.PublishedMedia.Files.File | Where-Object {
-                $_.LanguageCode -eq $langKod -and $_.Architecture -eq "x64" -and $_.FilePath -like "*.esd"
-            } | Select-Object -First 1
-
-            if ($esdNode -and $esdNode.FilePath) {
-                $esdUrl = $esdNode.FilePath
-                $esdDosya = "$esdWork\install.esd"
-                Write-Host "[1/2 MOTOR - B] Resmi Microsoft ESD bulundu ($langKod), Superbox korumali indiriliyor..." -ForegroundColor Green
-                $esdOk = Invoke-ResilientDownload -Url $esdUrl -OutFile $esdDosya -UserAgent $ua
-                if ($esdOk -and (Test-Path $esdDosya) -and ((Get-Item $esdDosya).Length -gt 2.5GB)) {
-                    Write-Host "[1/2 MOTOR - B] Resmi ESD indirildi, bootable ISO yapisina donusturuluyor..." -ForegroundColor Cyan
-                    $isoRoot = "$esdWork\ISORoot"
-                    Remove-Item $isoRoot -Recurse -Force -ErrorAction SilentlyContinue
-                    New-Item -ItemType Directory -Force -Path "$isoRoot\sources" | Out-Null
-                    dism.exe /Apply-Image /ImageFile:$esdDosya /Index:1 /ApplyDir:$isoRoot | Out-Null
-                    Copy-Item -Path $esdDosya -Destination "$isoRoot\sources\install.esd" -Force
-                    $oscdimg = "$env:SystemRoot\System32\oscdimg.exe"
-                    if (-not (Test-Path $oscdimg)) {
-                        $ghOsc = "github" + ".com"
-                        Invoke-ResilientDownload -Url ($proto + $ghOsc + "/pbatard/rufus/raw/master/res/loc/oscdimg.exe") -OutFile "$esdWork\oscdimg.exe" -UserAgent $ua | Out-Null
-                        if (Test-Path "$esdWork\oscdimg.exe") { $oscdimg = "$esdWork\oscdimg.exe" }
-                    }
-                    if (Test-Path $oscdimg) {
-                        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
-                        & $oscdimg -m -o -u2 -udfver102 -bootdata:2#p0,e,b"$isoRoot\boot\etfsboot.com"#pEF,e,b"$isoRoot\efi\microsoft\boot\efisys.bin" $isoRoot $HedefYol | Out-Null
-                        if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
-                            Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
-                            Write-Host "[1/2 MOTOR - B] Resmi Windows $WinSurum ($Dil) ISO hazirlandi!" -ForegroundColor Green
-                            return $true
-                        }
-                    }
-                }
-            }
-        }
-        Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "[1/2 MOTOR - A] Indirme tamamlanamadi." -ForegroundColor Yellow
+        return $false
     } catch {
-        Write-Host "[1/2 MOTOR UYARI] Canli Microsoft kanallari yanit vermedi, GitHub Kurtarma Deposuna geciliyor..." -ForegroundColor Yellow
+        Write-Host "[1/2 MOTOR - A] Hata: $($_.Exception.Message)" -ForegroundColor Yellow
+        return $false
+    } finally {
+        Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
     }
-# === 1. PARCA SONU ===
-    Write-Host "`n[2/2 MOTOR] GitHub Kurtarma Deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
-    $prefix = "win11"
-    $parcaSayisi = 5
-    if ($WinSurum -eq "10") {
-        $prefix = "win10"
-        $parcaSayisi = 4
-    }
-    $ghHost = "github" + ".com"
-    $baseUrl = $proto + $ghHost + "/frkomer/Bakim/releases/download/v2.0"
+}
 
+# MOTOR B: Microsoft MCT/ESD katalogu. ESD, katalogdaki SHA1 ile dogrulanir. Basarisizlikta ESD SILINMEZ (tekrar denemede kullanilir).
+# -SadeceKlasor: ISO yerine hazir kurulum klasoru uretir (oscdimg gerekmez).
+function Get-IsoEsd {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [switch]$SadeceKlasor)
+
+    $oscdimg = ""
+    foreach ($o in @("${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe", "$env:SystemRoot\System32\oscdimg.exe")) {
+        if (Test-Path $o) { $oscdimg = $o; break }
+    }
+    if (-not $SadeceKlasor -and -not $oscdimg) {
+        Write-Host "[1/2 MOTOR - B] ISO uretmek icin oscdimg.exe (Windows ADK) gerekli, atlaniyor." -ForegroundColor Yellow
+        return $false
+    }
+    $langKod = switch ($Dil) {
+        "Turkish" { "tr-tr" } "English International" { "en-gb" } "Arabic" { "ar-sa" }
+        "Russian" { "ru-ru" } "German" { "de-de" } "French" { "fr-fr" } "Ukrainian" { "uk-ua" } default { "en-us" }
+    }
+    $cabUrl = "https://go.microsoft.com/fwlink/?LinkId=2156292"
+    if ($WinSurum -eq "10") { $cabUrl = "https://go.microsoft.com/fwlink/?LinkId=841361" }
+
+    $esdWork = "$workDir\ESD_MCT"
+    $esd  = "$esdWork\install.esd"
+    $root = "$esdWork\ISORoot"
+    try {
+        Write-Host "[1/2 MOTOR - B] Microsoft ESD katalogu indiriliyor..." -ForegroundColor Cyan
+        New-Item -ItemType Directory -Force -Path $esdWork | Out-Null
+        $cab = "$esdWork\products.cab"
+        Remove-Item $cab, "$esdWork\products.xml" -Force -ErrorAction SilentlyContinue
+        if (-not (Invoke-ResilientDownload -Url $cabUrl -OutFile $cab -UserAgent $UA -MaxDeneme 10)) { throw "Katalog indirilemedi." }
+        & expand.exe $cab "$esdWork\products.xml" | Out-Null
+        [xml]$xml = Get-Content "$esdWork\products.xml" -Raw
+        $node = $xml.MCT.Catalogs.Catalog.PublishedMedia.Files.File | Where-Object {
+            $_.LanguageCode -eq $langKod -and $_.Architecture -eq "x64" -and $_.FileName -match "CLIENTCONSUMER"
+        } | Select-Object -First 1
+        if (-not $node -or -not $node.FilePath) { throw "Katalogda uygun ESD bulunamadi ($langKod)." }
+        $beklenenSha1  = ([string]$node.Sha1).Trim().ToUpper()
+        $beklenenBoyut = [int64]$node.Size
+
+        $dogru = $false
+        for ($tur = 1; $tur -le 2 -and -not $dogru; $tur++) {
+            Write-Host "[1/2 MOTOR - B] Resmi Microsoft ESD indiriliyor ($langKod), kesintiye dayanikli..." -ForegroundColor Green
+            if (-not (Invoke-ResilientDownload -Url $node.FilePath -OutFile $esd -UserAgent $UA -BeklenenBoyut $beklenenBoyut)) { throw "ESD indirilemedi (sonraki yonteme geciliyor)." }
+            Write-Host "[1/2 MOTOR - B] ESD dosyasi dogrulaniyor (SHA1)..." -ForegroundColor Cyan
+            $gercek = (Get-FileHash $esd -Algorithm SHA1).Hash.ToUpper()
+            if ($beklenenSha1 -and ($gercek -ne $beklenenSha1)) {
+                Write-Host "[1/2 MOTOR - B] SHA1 uyusmadi (bozuk indirme), dosya silinip bastan indirilecek." -ForegroundColor Yellow
+                Remove-Item $esd -Force -ErrorAction SilentlyContinue
+            } else {
+                $dogru = $true
+            }
+        }
+        if (-not $dogru) { throw "ESD dogrulanamadi (SHA1 iki kez uyusmadi)." }
+
+        $imgs = @(Get-WindowsImage -ImagePath $esd)
+        $pro  = $imgs | Where-Object { $_.ImageName -match '^Windows (10|11) Pro$' } | Select-Object -First 1
+        $homeImg = $imgs | Where-Object { $_.ImageName -match '^Windows (10|11) Home$' } | Select-Object -First 1
+        if (-not $pro) { throw "ESD icinde Pro surumu bulunamadi." }
+
+        Write-Host "[1/2 MOTOR - B] Resmi ESD dogrulandi, bootable ISO yapisina donusturuluyor (uzun surebilir)..." -ForegroundColor Cyan
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path "$root\sources" | Out-Null
+        Invoke-Dism @("/Apply-Image", "/ImageFile:$esd", "/Index:1", "/ApplyDir:$root")
+        Invoke-Dism @("/Export-Image", "/SourceImageFile:$esd", "/SourceIndex:2", "/DestinationImageFile:$root\sources\boot.wim", "/Compress:max", "/CheckIntegrity")
+        Invoke-Dism @("/Export-Image", "/SourceImageFile:$esd", "/SourceIndex:3", "/DestinationImageFile:$root\sources\boot.wim", "/Compress:max", "/Bootable", "/CheckIntegrity")
+        Invoke-Dism @("/Export-Image", "/SourceImageFile:$esd", "/SourceIndex:$($pro.ImageIndex)", "/DestinationImageFile:$root\sources\install.esd", "/Compress:recovery", "/CheckIntegrity")
+        if ($homeImg) {
+            Invoke-Dism @("/Export-Image", "/SourceImageFile:$esd", "/SourceIndex:$($homeImg.ImageIndex)", "/DestinationImageFile:$root\sources\install.esd", "/Compress:recovery", "/CheckIntegrity")
+        }
+
+        if ($SadeceKlasor) {
+            Remove-Item $mediaFolder -Recurse -Force -ErrorAction SilentlyContinue
+            Move-Item -Path $root -Destination $mediaFolder -Force
+            $script:MedyaKlasor = $mediaFolder
+            Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "[1/2 MOTOR - B] Resmi Windows $WinSurum ($Dil) kurulum klasoru hazirlandi!" -ForegroundColor Green
+            return $true
+        }
+        $bootdata = "2#p0,e,b$root\boot\etfsboot.com#pEF,e,b$root\efi\microsoft\boot\efisys.bin"
+        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+        & $oscdimg -m -o -u2 -udfver102 "-bootdata:$bootdata" $root $HedefYol | Out-Null
+        if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
+            Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "[1/2 MOTOR - B] Resmi Windows $WinSurum ($Dil) ISO hazirlandi!" -ForegroundColor Green
+            return $true
+        }
+        throw "ISO olusturulamadi."
+    } catch {
+        Write-Host "[1/2 MOTOR - B] Hata: $($_.Exception.Message)" -ForegroundColor Yellow
+        # Yarim medya klasorunu temizle; dogrulanmis ESD saklanir (tekrar denemede yeniden indirilmez)
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+# MOTOR C: GitHub yedek deposu (parcali ISO + SHA-256). Sadece Turkce ISO icerir.
+function Get-IsoYedek {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
+    if ($Dil -ne "Turkish") {
+        $o = Read-Host "Yedek depo sadece TURKCE ISO iceriyor (sectiginiz dil: $Dil). Yine de devam edilsin mi? (E/H)"
+        if ($o -ne "E" -and $o -ne "e") { return $false }
+    }
+    $prefix = "win11"; $parcaSayisi = 5
+    if ($WinSurum -eq "10") { $prefix = "win10"; $parcaSayisi = 4 }
+    $baseUrl  = "https://github.com/frkomer/Bakim/releases/download/v2.0"
     $parcaDir = "$workDir\Parcalar"
     New-Item -ItemType Directory -Force -Path $parcaDir | Out-Null
-
+    $hedefStream = $null
     try {
+        Write-Host "`n[2/2 MOTOR] GitHub Kurtarma Deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
         Wait-Internet
-        $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 25).Content
-        if ($rawHash -is [byte[]]) {
-            $rawHash = [System.Text.Encoding]::UTF8.GetString($rawHash)
-        }
-        $beklenenHash = $rawHash.Trim().ToUpper()
+        $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 30).Content
+        if ($rawHash -is [byte[]]) { $rawHash = [System.Text.Encoding]::UTF8.GetString($rawHash) }
+        $beklenenHash = (($rawHash.Trim() -split '\s+')[0]).ToUpper()
 
         for ($i = 1; $i -le $parcaSayisi; $i++) {
-            $parcaAd = $prefix + "_part0" + $i + ".bin"
+            $parcaAd = "{0}_part{1:D2}.bin" -f $prefix, $i
             $hedefParca = "$parcaDir\$parcaAd"
-            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd (Superbox Kesinti Korumali)..." -ForegroundColor Cyan
-            $parcaOk = Invoke-ResilientDownload -Url "$baseUrl/$parcaAd" -OutFile $hedefParca -UserAgent $ua
-            if (-not $parcaOk -or -not (Test-Path $hedefParca) -or ((Get-Item $hedefParca).Length -lt 1MB)) {
-                throw "Parca indirilemedi: $parcaAd"
-            }
+            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd (Kesinti Korumali)..." -ForegroundColor Cyan
+            [void](Invoke-ResilientDownload -Url "$baseUrl/$parcaAd" -OutFile $hedefParca -UserAgent $UA)
+            if (-not (Test-Path $hedefParca) -or ((Get-Item $hedefParca).Length -lt 1MB)) { throw "Parca indirilemedi: $parcaAd" }
         }
         Write-Host "  Parcalar bayt bayt birlestiriliyor..." -ForegroundColor Cyan
         Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
         $hedefStream = [System.IO.File]::OpenWrite($HedefYol)
-        $parcaListesi = Get-ChildItem "$parcaDir\*.bin" | Sort-Object Name
-        foreach ($dosya in $parcaListesi) {
+        foreach ($dosya in (Get-ChildItem "$parcaDir\${prefix}_part*.bin" | Sort-Object Name)) {
             $pStream = [System.IO.File]::OpenRead($dosya.FullName)
-            $pStream.CopyTo($hedefStream)
-            $pStream.Close()
+            try { $pStream.CopyTo($hedefStream) } finally { $pStream.Close() }
         }
-        $hedefStream.Close()
-
+        $hedefStream.Close(); $hedefStream = $null
         $gercekHash = (Get-FileHash $HedefYol -Algorithm SHA256).Hash.ToUpper()
-        if ($gercekHash -ne $beklenenHash) { throw "SHA-256 uyusmazligi!" }
+        if ($gercekHash -ne $beklenenHash) {
+            Remove-Item $HedefYol, $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
+            throw "SHA-256 uyusmazligi! Dosyalar silindi, tekrar deneyin."
+        }
         Remove-Item $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "[2/2 MOTOR] Yedek ISO %100 SHA-256 dogrulamasiyla hazirlandi!" -ForegroundColor Green
         return $true
     } catch {
         Write-Host "[2/2 MOTOR HATA] Yedek ISO isleminde hata: $($_.Exception.Message)" -ForegroundColor Red
         return $false
+    } finally {
+        if ($hedefStream) { $hedefStream.Close() }
     }
 }
 
-function Start-WindowsSetupFromIso {
-    param([string]$IsoYolu, [bool]$TemizKurulum, [string]$OfficeSurum = "YOK")
-    Write-Host "`n[HAZIRLIK] ISO baglaniyor ve kurulum dosyalari kopyalaniyor..." -ForegroundColor Cyan
-    Remove-Item "$setupDir\*" -Recurse -Force -ErrorAction SilentlyContinue
-    $mount = Mount-DiskImage -ImagePath $IsoYolu -PassThru
-    $vol = $mount | Get-Volume
-    $harf = $vol.DriveLetter + ":"
-    Copy-Item -Path "$harf\*" -Destination $setupDir -Recurse -Force
-    Dismount-DiskImage -ImagePath $IsoYolu | Out-Null
+# Sira: A (Microsoft/Fido) -> B (Microsoft ESD) -> C (GitHub yedek). -KlasorOlur: B ISO yerine klasor uretebilir ($script:MedyaKlasor).
+function Get-HibritIso {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [switch]$KlasorOlur)
+    $script:MedyaKlasor = $null
+    $ms = Get-MotorSecim
+    Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+    if ($ms -eq "" -or $ms -eq "A") {
+        if (Get-IsoFido -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol) { return $true }
+        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+        if ($ms -eq "A") { return $false }
+    }
+    if ($ms -eq "" -or $ms -eq "B") {
+        if (Get-IsoEsd -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol -SadeceKlasor:$KlasorOlur) { return $true }
+        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
+        if ($ms -eq "B") { return $false }
+    }
+    if ($ms -eq "" -or $ms -eq "C") {
+        if (Get-IsoYedek -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol) { return $true }
+    }
+    return $false
+}
+
+$postTemplate = @'
+$ErrorActionPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$wp = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $wp.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostInstall.ps1'
+    exit
+}
+Start-Transcript -Path "C:\FRKOMER_PostInstall.log" -Append | Out-Null
+
+# Indirmeler ilerleme cubugu cizerse PS 5.1'de cok yavaslar
+$ProgressPreference = 'SilentlyContinue'
+
+# Internet HAZIR mi? Ping degil, gercek bir HTTPS baglantisi (ad cozme + TCP) denenir. En fazla ~10 dk bekler.
+function Internet-Hazir {
+    foreach ($h in @("github.com", "www.microsoft.com", "www.google.com")) {
+        try {
+            $tcp = New-Object System.Net.Sockets.TcpClient
+            $ar = $tcp.BeginConnect($h, 443, $null, $null)
+            $ok = $ar.AsyncWaitHandle.WaitOne(5000, $false)
+            if ($ok -and $tcp.Connected) { $tcp.Close(); return $true }
+            $tcp.Close()
+        } catch {}
+    }
+    return $false
+}
+function Internet-Bekle([int]$Dakika = 10) {
+    $bitis = (Get-Date).AddMinutes($Dakika)
+    while ((Get-Date) -lt $bitis) {
+        if (Internet-Hazir) { return $true }
+        Write-Host "Internet bekleniyor..."
+        Start-Sleep -Seconds 10
+    }
+    return $false
+}
+$internetVar = Internet-Bekle 10
+if (-not $internetVar) { Write-Host "UYARI: Internet baglantisi kurulamadi, indirmeler basarisiz olabilir." }
+$wingetVar = $false
+# Windows 10'da winget genelde hic yoktur: 90 saniye beklenir, yoksa dogrudan resmi indirme adreslerine gecilir.
+for ($i = 0; $i -lt 9; $i++) { if (Get-Command winget.exe -ErrorAction SilentlyContinue) { $wingetVar = $true; break }; Start-Sleep -Seconds 10 }
+if ($wingetVar) { winget source update | Out-Null }
+
+function Winget-Kur([string]$Id) {
+    if (-not $wingetVar) { Write-Host "winget yok, atlandi: $Id"; return $false }
+    for ($d = 1; $d -le 3; $d++) {
+        winget install --id $Id --exact --silent --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Start-Sleep -Seconds 20
+    }
+    Write-Host "winget ile kurulamadi: $Id"
+    return $false
+}
+
+$cs = Get-CimInstance Win32_ComputerSystem
+$uretici = ($cs.Manufacturer + " " + $cs.Model).ToUpper()
+$gpuList = (Get-CimInstance Win32_VideoController).Name -join " "
+
+# Dijital imza durumu: "OK" (gecerli) | "UNSIGNED" (imzasiz) | "BAD" (bozuk / degistirilmis / beklenmeyen imzalayan)
+function Imza-Durum([string]$Dosya, [string]$Imzalayan) {
+    if (-not (Test-Path $Dosya)) { return "BAD" }
+    $sig = Get-AuthenticodeSignature -FilePath $Dosya
+    if ($sig.Status -eq "NotSigned") { return "UNSIGNED" }
+    if ($sig.Status -ne "Valid") { Write-Host "Imza gecersiz ($($sig.Status)): $Dosya"; return "BAD" }
+    if ($Imzalayan -and ($sig.SignerCertificate.Subject -notmatch [regex]::Escape($Imzalayan))) {
+        Write-Host "Beklenmeyen imzalayan ($($sig.SignerCertificate.Subject)): $Dosya"; return "BAD"
+    }
+    return "OK"
+}
+function Imza-Gecerli([string]$Dosya, [string]$Imzalayan) { return ((Imza-Durum $Dosya $Imzalayan) -eq "OK") }
+
+# Adresleri sirayla dener: once resmi kaynak, en son GitHub yedegi.
+#  - Imzasi gecerli dosya: kullanilir.
+#  - SON CARE: GitHub yedegi tamamen IMZASIZSA (NotSigned) kullanilir ve ozete UYARI yazilir.
+#  - Bozuk/degistirilmis imza (HashMismatch, NotTrusted vb.) HICBIR KOSULDA calistirilmaz.
+$script:Ozet = New-Object System.Collections.ArrayList
+function Ozet-Ekle([string]$Satir) { [void]$script:Ozet.Add($Satir); Write-Host $Satir }
+function Indir-Imzali([string[]]$Urls, [string]$Hedef, [string]$Imzalayan, [string]$Ad = "") {
+    $adayDosya = "$Hedef.imzasiz"
+    Remove-Item $adayDosya -Force -ErrorAction SilentlyContinue
+    $adayUrl = $null
+    foreach ($u in $Urls) {
+        try {
+            Remove-Item $Hedef -Force -ErrorAction SilentlyContinue
+            Write-Host "Indiriliyor: $u"
+            # Baglanti kopabilir: internet gelene kadar bekle, en fazla 6 kez dene
+            $inen = $false
+            for ($deneme = 1; $deneme -le 6 -and -not $inen; $deneme++) {
+                if (-not (Internet-Hazir)) { [void](Internet-Bekle 3) }
+                try {
+                    Invoke-WebRequest -Uri $u -OutFile $Hedef -UseBasicParsing -ErrorAction Stop -TimeoutSec 600
+                    $inen = $true
+                } catch {
+                    Write-Host "   Indirme kesildi (deneme $deneme/6): $($_.Exception.Message)"
+                    Remove-Item $Hedef -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds (10 * $deneme)
+                }
+            }
+            if (-not $inen) { throw "6 denemede indirilemedi" }
+            $d = Imza-Durum $Hedef $Imzalayan
+            if ($d -eq "OK") {
+                $tip = "resmi kaynak"; if ($u -like "$GH*") { $tip = "GitHub yedegi" }
+                Ozet-Ekle "TAMAM  [$Ad] imza dogrulandi ($tip)"
+                Remove-Item $adayDosya -Force -ErrorAction SilentlyContinue
+                return $true
+            }
+            if ($d -eq "UNSIGNED" -and $u -like "$GH*" -and -not $adayUrl) {
+                Move-Item $Hedef $adayDosya -Force; $adayUrl = $u
+            }
+        } catch { Write-Host "Indirme hatasi: $u - $($_.Exception.Message)" }
+        Remove-Item $Hedef -Force -ErrorAction SilentlyContinue
+    }
+    if ($adayUrl -and (Test-Path $adayDosya)) {
+        Move-Item $adayDosya $Hedef -Force
+        Ozet-Ekle "UYARI  [$Ad] GitHub yedegi IMZASIZ, son care olarak kullanildi. Dosyanin resmi siteden geldiginden emin olun."
+        return $true
+    }
+    Ozet-Ekle "HATA   [$Ad] resmi kaynak ve GitHub yedegi dogrulanamadi, KURULMADI."
+    return $false
+}
+$GH = "https://github.com/frkomer/Bakim/releases/download/v1.0"
+
+# 0. Uzaktan erisim (opsiyonel)
+if ('__ANYDESK__' -eq '1') {
+    $rdDir = "C:\FRKOMER_Remote"
+    New-Item -ItemType Directory -Force -Path $rdDir | Out-Null
+    $rd = "C:\Program Files\RustDesk\rustdesk.exe"
+    # 1) Resmi paket (winget) -> 2) GitHub yedegi (imza gecerli olmali)
+    if (-not (Test-Path $rd)) { Winget-Kur "RustDesk.RustDesk" | Out-Null }
+    if (-not (Test-Path $rd)) {
+        if (Indir-Imzali @("$GH/RustDesk.exe") "$rdDir\RustDesk.exe" '__SIG_RUSTDESK__' "RustDesk") {
+            Start-Process -FilePath "$rdDir\RustDesk.exe" -ArgumentList "--silent-install" -Wait
+        } else { Write-Host "RustDesk KURULAMADI: resmi kaynak ve yedek basarisiz." }
+    }
+
+    # Kurulum sonrasi: servis acik, bu makineye ozel rastgele parola, ID'yi al
+    $rd = "C:\Program Files\RustDesk\rustdesk.exe"
+    for ($i = 0; $i -lt 20 -and -not (Test-Path $rd); $i++) { Start-Sleep -Seconds 3 }
+    if (Test-Path $rd) {
+        Set-Service -Name "RustDesk" -StartupType Automatic
+        Start-Service -Name "RustDesk"
+        Start-Sleep -Seconds 8
+        $chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        $bytes = New-Object byte[] 12
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        $rdPass = -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
+        Start-Process -FilePath $rd -ArgumentList "--password $rdPass" -Wait
+        $rdId = ""
+        for ($i = 0; $i -lt 10 -and -not $rdId; $i++) {
+            $rdId = ((& $rd --get-id | Out-String)).Trim()
+            if (-not $rdId) { Start-Sleep -Seconds 5 }
+        }
+        $bilgiMetin = "RustDesk ID: $rdId`r`nParola: $rdPass`r`nBilgisayar: $env:COMPUTERNAME"
+        Set-Content -Path "C:\FRKOMER_RustDesk.txt" -Value $bilgiMetin
+        Set-Content -Path "C:\Users\Public\Desktop\RustDesk_Bilgi.txt" -Value $bilgiMetin
+        Start-Process notepad.exe -ArgumentList "C:\Users\Public\Desktop\RustDesk_Bilgi.txt"
+        $tgToken = '__TGTOKEN__'; $tgChat = '__TGCHAT__'
+        if ($tgToken -and $tgChat) {
+            try { $tr = Invoke-RestMethod -Uri "https://api.telegram.org/bot$tgToken/sendMessage" -Method Post -Body @{ chat_id = $tgChat; text = ("FRKOMER`n" + $bilgiMetin) } -ErrorAction Stop; if ($tr.ok) { $global:tgRdOk = $true } } catch {}
+        }
+    }
+}
+
+# 1. Windows Update uzerinden surucu taramasi (Microsoft Update katalogu, OEM suruculeri dahil)
+try {
+    Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+    Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+    Install-Module PSWindowsUpdate -Force
+    Import-Module PSWindowsUpdate
+    Add-WUServiceManager -MicrosoftUpdate -Confirm:$false | Out-Null
+    Get-WindowsUpdate -MicrosoftUpdate -UpdateType Driver -Install -AcceptAll -IgnoreReboot
+} catch { Write-Host "PSWindowsUpdate adimi basarisiz: $($_.Exception.Message)" }
+
+# 2. Marka araclari (sadece Dell/Lenovo sessiz calisabilir; digerleri resmi sayfayi acar)
+if ($uretici -match "DELL") {
+    Winget-Kur "Dell.CommandUpdate.Universal"
+    Winget-Kur "Dell.CommandUpdate"
+    $dcu = Get-ChildItem "C:\Program Files\Dell", "C:\Program Files (x86)\Dell" -Recurse -Filter "dcu-cli.exe" | Select-Object -First 1
+    if ($dcu) { Start-Process -FilePath $dcu.FullName -ArgumentList "/applyUpdates -silent -reboot=disable" -Wait }
+} elseif ($uretici -match "LENOVO") {
+    Winget-Kur "Lenovo.SystemUpdate"
+} elseif ($uretici -match "ASUS") {
+    Start-Process "https://www.asus.com/support/download-center/"
+} elseif ($uretici -match "HP|HEWLETT") {
+    Start-Process "https://support.hp.com/drivers"
+} elseif ($uretici -match "MONSTER|CLEVO|TONGFANG") {
+    Start-Process "https://www.monsternotebook.com.tr/suruculer/"
+}
+
+# 3. Ekran karti (resmi uygulama / resmi sayfa)
+if ($gpuList -match "NVIDIA") {
+    Winget-Kur "Nvidia.NVIDIAApp"
+    Start-Process "https://www.nvidia.com/Download/index.aspx"
+} elseif ($gpuList -match "AMD|RADEON") {
+    Start-Process "https://www.amd.com/en/support/download/drivers.html"
+}
+
+# 4. Aygit Yoneticisi'nde kalan sari unlemli suruculer: SDIO (link ayarlandiysa)
+$sdioUrl = '__SDIOURL__'
+if ($sdioUrl) {
+    $sdioDir = "C:\FRKOMER_SDIO"
+    New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null
+    $sdioZip = Join-Path $sdioDir "sdio.zip"
+    $sdioIndi = $false
+    for ($deneme = 1; $deneme -le 6 -and -not $sdioIndi; $deneme++) {
+        if (-not (Internet-Hazir)) { [void](Internet-Bekle 3) }
+        try { Invoke-WebRequest -Uri $sdioUrl -OutFile $sdioZip -UseBasicParsing -ErrorAction Stop -TimeoutSec 600; $sdioIndi = $true }
+        catch { Write-Host "   SDIO indirme kesildi (deneme $deneme/6): $($_.Exception.Message)"; Remove-Item $sdioZip -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds (10 * $deneme) }
+    }
+    if (-not $sdioIndi) {
+        Ozet-Ekle "HATA   [SDIO] indirilemedi, kalan suruculer elle kontrol edilmeli."
+    } else {
+        try {
+            Expand-Archive -Path $sdioZip -DestinationPath $sdioDir -Force -ErrorAction Stop
+            $sdioExe = Get-ChildItem $sdioDir -Recurse -Filter "SDIO*x64*.exe" | Select-Object -First 1
+            if (-not $sdioExe) {
+                Ozet-Ekle "HATA   [SDIO] zip icinde SDIO*x64*.exe bulunamadi."
+            } else {
+                Write-Host "SDIO calistiriliyor: $($sdioExe.Name) __SDIOARGS__"
+                $sp = Start-Process -FilePath $sdioExe.FullName -ArgumentList '__SDIOARGS__' -PassThru
+                # En fazla 30 dk bekle; takilirsa kapat
+                if ($sp.WaitForExit(1800000)) {
+                    Ozet-Ekle "TAMAM  [SDIO] calisti ve kapandi (cikis kodu $($sp.ExitCode)). Gercek surucu sonucu icin Aygit Yoneticisi sayisina bakin."
+                } else {
+                    Stop-Process -Id $sp.Id -Force -ErrorAction SilentlyContinue
+                    Ozet-Ekle "UYARI  [SDIO] 30 dakikada bitmedi, kapatildi."
+                }
+            }
+        } catch { Ozet-Ekle "HATA   [SDIO] $($_.Exception.Message)" }
+    }
+}
+
+# 5. WinRAR ve Chrome
+# WinRAR: 1) resmi paket (winget) -> 2) GitHub yedegi (imza gecerli olmali)
+Winget-Kur "RARLab.WinRAR" | Out-Null
+if (-not (Test-Path "C:\Program Files\WinRAR\WinRAR.exe")) {
+    $wr = "$env:TEMP\WinRAR_setup.exe"
+    if (Indir-Imzali @("$GH/WinRAR.exe") $wr '__SIG_WINRAR__' "WinRAR") { Start-Process -FilePath $wr -ArgumentList "/S" -Wait }
+    else { Write-Host "WinRAR KURULAMADI: resmi kaynak ve yedek basarisiz." }
+}
+# Chrome: 1) resmi paket (winget) -> 2) Google'in resmi indirme adresi
+Winget-Kur "Google.Chrome" | Out-Null
+if (-not (Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe")) {
+    $gc = "$env:TEMP\ChromeSetup.exe"
+    if (Indir-Imzali @("https://dl.google.com/chrome/install/ChromeStandaloneSetup64.exe") $gc 'Google' "Chrome") { Start-Process -FilePath $gc -ArgumentList "/silent /install" -Wait }
+    else { Write-Host "Chrome KURULAMADI." }
+}
+
+'@
+$officeTemplate = @'
+# 6. Microsoft Office (ODT, sessiz kurulum). Aktivasyon bu script tarafindan YAPILMAZ.
+$offDir = "C:\FRKOMER_Office"
+New-Item -ItemType Directory -Force -Path $offDir | Out-Null
+$offLang = "en-us"
+$offKultur = ""
+try { $offKultur = [System.Globalization.CultureInfo]::InstalledUICulture.Name } catch {}
+if (-not $offKultur) { $offKultur = (Get-WinSystemLocale).Name }
+if ($offKultur -like "tr-*") { $offLang = "tr-tr" }
+$offXml = '<Configuration><Add OfficeClientEdition="64" Channel="__CHANNEL__"><Product ID="__PRODUCT__"><Language ID="' + $offLang + '" /></Product></Add><Display Level="None" AcceptEULA="TRUE" /></Configuration>'
+[System.IO.File]::WriteAllText("$offDir\config.xml", $offXml, (New-Object System.Text.UTF8Encoding($false)))
+$offSetup = "$offDir\setup.exe"
+# 1) Microsoft'un resmi setup.exe'si (imza: Microsoft) -> 2) GitHub'daki ODT.exe (kendi kendine acilan paket)
+if (-not (Indir-Imzali @("https://officecdn.microsoft.com/pr/wsus/setup.exe") $offSetup 'Microsoft Corporation' "Office-ODT")) {
+    $odt = "$offDir\ODT.exe"
+    if (Indir-Imzali @("$GH/ODT.exe") $odt 'Microsoft Corporation' "Office-ODT-yedek") {
+        Start-Process -FilePath $odt -ArgumentList "/extract:$offDir\odt /quiet" -Wait
+        if (Imza-Gecerli "$offDir\odt\setup.exe" 'Microsoft Corporation') { $offSetup = "$offDir\odt\setup.exe" } else { Remove-Item $offSetup -Force -ErrorAction SilentlyContinue }
+    } else { Remove-Item $offSetup -Force -ErrorAction SilentlyContinue; Write-Host "Office KURULAMADI: resmi kaynak ve yedek basarisiz." }
+}
+if (Test-Path $offSetup) { Start-Process -FilePath $offSetup -ArgumentList '/configure "C:\FRKOMER_Office\config.xml"' -Wait }
+
+'@
+
+$sonTemplate = @'
+# 9. Gecici kurulum ayarini geri al ve ozet yaz
+Remove-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -ErrorAction SilentlyContinue
+try { Set-Content -Path "C:\FRKOMER_Ozet.txt" -Value ($script:Ozet -join "`r`n") } catch {}
+Write-Host "FRKOMER kurulum sonrasi islemler tamamlandi. Ozet: C:\FRKOMER_Ozet.txt"
+try { Stop-Transcript | Out-Null } catch {}
+'@
+
+# ----------------------------- KURULUM BASLATICI -----------------------------
+# TemizKurulum = $true: setup.exe /auto clean (Microsoft belgesine gore Windows 10+ icinden desteklenir). $false: /auto upgrade.
+function Start-WindowsSetup {
+    param([string]$IsoYolu = "", [string]$MedyaKlasor = "", [bool]$TemizKurulum = $false, [string]$OfficeSurum = "YOK", [string]$OfficeLisans = "Retail")
+    if ((Get-PSDrive C).Free -lt 20GB) { Write-Host "[HATA] C: en az 20 GB bos olmali." -ForegroundColor Red; return $false }
+
+    Write-Host "`n[HAZIRLIK] Kurulum dosyalari hazirlaniyor..." -ForegroundColor Cyan
+    if ($MedyaKlasor) {
+        $kaynak = $MedyaKlasor
+    } else {
+        $kaynak = $setupDir
+        Remove-Item "$setupDir\*" -Recurse -Force -ErrorAction SilentlyContinue
+        Mount-DiskImage -ImagePath $IsoYolu | Out-Null
+        try {
+            $vol = Get-DiskImage -ImagePath $IsoYolu | Get-Volume
+            Copy-Item -Path "$($vol.DriveLetter):\*" -Destination $setupDir -Recurse -Force
+        } finally { Dismount-DiskImage -ImagePath $IsoYolu | Out-Null }
+    }
 
     New-Item -Path "HKLM:\SYSTEM\Setup\MoSetup" -Force | Out-Null
     Set-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -Value 1 -Type DWord -Force
 
-    $dolar = [string][char]36
-    $oemKlasor = $dolar + "OEM" + $dolar
-    $winKlasor = $dolar + $dolar
-    $oemScripts = "$setupDir\sources\$oemKlasor\$winKlasor\Setup\Scripts"
-    New-Item -ItemType Directory -Force -Path $oemScripts | Out-Null
+    if ($TemizKurulum) {
+        $enc = New-Object System.Text.UTF8Encoding($false)
+        $oemScripts = Join-Path $kaynak 'sources\$OEM$\$$\Setup\Scripts'
+        New-Item -ItemType Directory -Force -Path $oemScripts | Out-Null
 
-    $sep = [string][char]58 + [char]47 + [char]47
-    $officeBlok = ""
-    if ($OfficeSurum -eq "2021" -or $OfficeSurum -eq "2024") {
-        $kanal = "PerpetualVL2021"
-        $urunId = "ProPlus2021Volume"
-        if ($OfficeSurum -eq "2024") {
-            $kanal = "PerpetualVL2024"
-            $urunId = "ProPlus2024Volume"
+        $post = $postTemplate.Replace('__SDIOURL__', $SdioUrl).Replace('__SDIOARGS__', $SdioArgs).Replace('__ANYDESK__', '0').Replace('__TGTOKEN__', '').Replace('__TGCHAT__', '').Replace('__SIG_WINRAR__', '').Replace('__SIG_RUSTDESK__', '')
+        if ($OfficeSurum -eq "2021" -or $OfficeSurum -eq "2024") {
+            if ($OfficeLisans -eq "Volume") {
+                $kanal = "PerpetualVL$OfficeSurum"
+                $urunId = "ProPlus${OfficeSurum}Volume"
+                $offT = $officeTemplate.Replace('__CHANNEL__', $kanal).Replace('__PRODUCT__', $urunId)
+            } else {
+                $urunId = "ProPlus${OfficeSurum}Retail"
+                $offT = $officeTemplate.Replace(' Channel="__CHANNEL__"', '').Replace('__PRODUCT__', $urunId)
+            }
+            $post += "`n" + $offT
         }
-        $odtHost = "officecdn.microsoft" + ".com"
-        $odtTamUrl = "https" + $sep + $odtHost + "/pr/wsus/setup.exe"
-        $officeBlok = @"
-# 5. Microsoft Office $OfficeSurum ProPlus (x64) Resmi ODT Katilimsiz Kurulum
-${dolar}offDir = "C:\FRKOMER_Office"
-New-Item -ItemType Directory -Force -Path ${dolar}offDir | Out-Null
-${dolar}offLang = "en-us"
-if ((Get-WinSystemLocale).Name -like "tr-*") { ${dolar}offLang = "tr-tr" }
-${dolar}offXml = '<Configuration><Add OfficeClientEdition="64" Channel="$kanal"><Product ID="$urunId"><Language ID="' + ${dolar}offLang + '" /></Product></Add><Display Level="None" AcceptEULA="TRUE" /></Configuration>'
-[System.IO.File]::WriteAllText("${dolar}offDir\config.xml", ${dolar}offXml, [System.Text.UTF8Encoding]::new(${dolar}false))
-Invoke-WebRequest -Uri "$odtTamUrl" -OutFile "${dolar}offDir\setup.exe" -UseBasicParsing
-if (Test-Path "${dolar}offDir\setup.exe") {
-    Start-Process -FilePath "${dolar}offDir\setup.exe" -ArgumentList '/configure "C:\FRKOMER_Office\config.xml"' -Wait
-}
-"@
-    }
+        $post += "`n" + $sonTemplate
+        $post = $post.Replace("`r`n", "`n").Replace("`n", "`r`n")
+        [System.IO.File]::WriteAllText("$oemScripts\PostInstall.ps1", $post, $enc)
 
-    $postPs1 = @'
-$ErrorActionPreference = "SilentlyContinue"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-while (-not (Test-Connection -ComputerName "1.1.1.1" -Count 1 -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 3 }
-
-$sep = [string][char]58 + [char]47 + [char]47
-$cs = Get-CimInstance Win32_ComputerSystem
-$uretici = ($cs.Manufacturer + " " + $cs.Model).ToUpper()
-$gpuList = (Get-CimInstance Win32_VideoController).Name -join " "
-$oemMarkaMi = $uretici -match "ASUS|LENOVO|DELL|HP|HEWLETT|MONSTER|CLEVO|TONGFANG|ACER"
-
-# 1. OEM Marka Resmi Uygulamasi (Asus, Lenovo, Dell, HP, Monster)
-if ($uretici -match "ASUS") {
-    winget install --id ASUS.MyASUS --silent --accept-package-agreements --accept-source-agreements
-} elseif ($uretici -match "HP|HEWLETT") {
-    winget install --id HP.SupportAssistant --silent --accept-package-agreements --accept-source-agreements
-} elseif ($uretici -match "DELL") {
-    winget install --id Dell.CommandUpdate --silent --accept-package-agreements --accept-source-agreements
-} elseif ($uretici -match "LENOVO") {
-    winget install --id Lenovo.SystemUpdate --silent --accept-package-agreements --accept-source-agreements
-} elseif ($uretici -match "MONSTER|CLEVO|TONGFANG") {
-    $mHost = "www.monsternotebook" + ".com.tr"
-    Start-Process ("https" + $sep + $mHost + "/suruculer/")
-}
-
-# 2. Ekran Karti Uygulamasi (OEM Surucuyu Bozmadan NVIDIA App / AMD Adrenalin Kurulumu)
-if ($gpuList -match "NVIDIA") {
-    winget install --id Nvidia.NvidiaApp --silent --accept-package-agreements --accept-source-agreements
-} elseif ($gpuList -match "AMD|RADEON") {
-    if (-not $oemMarkaMi) {
-        $aHost = "www.amd" + ".com"
-        Start-Process ("https" + $sep + $aHost + "/en/support/download/drivers.html")
-    }
-}
-
-# 3. Aygit Yoneticisi Sari Unlemli Suruculer (Snappy Driver Installer Origin - SDIO)
-$sdioDir = "C:\FRKOMER_SDIO"
-New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null
-$sdioZip = "$sdioDir\sdio.zip"
-$sHost = "www.snappy-driver-installer" + ".org"
-Invoke-WebRequest -Uri ("https" + $sep + $sHost + "/downloads/SDIO_1.13.10.774.zip") -OutFile $sdioZip -UseBasicParsing
-if (Test-Path $sdioZip) {
-    Expand-Archive -Path $sdioZip -DestinationPath $sdioDir -Force
-    $sdioExe = Get-ChildItem "$sdioDir\SDIO*x64*.exe" | Select-Object -First 1
-    if ($sdioExe) { Start-Process -FilePath $sdioExe.FullName -ArgumentList "-autoinstall -nostop" -Wait }
-}
-
-# 4. WinRAR, Google Chrome ve Bellek Butunlugu (HVCI) Onarimi
-winget install --id RARLab.WinRAR --silent --accept-package-agreements --accept-source-agreements
-winget install --id Google.Chrome --silent --accept-package-agreements --accept-source-agreements
-
-bcdedit /set hypervisorlaunchtype auto | Out-Null
-$hvciPath = "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"
-New-Item -Path $hvciPath -Force | Out-Null
-Set-ItemProperty -Path $hvciPath -Name "Enabled" -Value 1 -Type DWord -Force
-'@ + "`r`n" + $officeBlok
-
-    [System.IO.File]::WriteAllText("$oemScripts\PostInstall.ps1", $postPs1, [System.Text.UTF8Encoding]::new($false))
-
-    $setupCmd = @"
+        $setupCmd = @'
 @echo off
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "FRKOMER_PostInstall" /t REG_SZ /d "powershell.exe -ExecutionPolicy Bypass -WindowStyle Normal -File C:\Windows\Setup\Scripts\PostInstall.ps1" /f
-"@
-    [System.IO.File]::WriteAllText("$oemScripts\SetupComplete.cmd", $setupCmd, [System.Text.UTF8Encoding]::new($false))
+'@
+        $setupCmd = $setupCmd.Replace("`r`n", "`n").Replace("`n", "`r`n")
+        [System.IO.File]::WriteAllText("$oemScripts\SetupComplete.cmd", $setupCmd, $enc)
+    }
 
-    $setupExe = "$setupDir\setup.exe"
-    if (-not (Test-Path $setupExe)) { Write-Host "[HATA] setup.exe bulunamadi!" -ForegroundColor Red; return }
-
+    $setupExe = Join-Path $kaynak "setup.exe"
+    if (-not (Test-Path $setupExe)) { Write-Host "[HATA] setup.exe bulunamadi!" -ForegroundColor Red; return $false }
     if ($TemizKurulum) {
         Write-Host "[BASLATILIYOR] %100 Temiz Kurulum (Office: $OfficeSurum) baslatiliyor..." -ForegroundColor Green
         Start-Process -FilePath $setupExe -ArgumentList "/auto clean /dynamicupdate disable /eula accept"
@@ -360,8 +748,10 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "FRKOMER_Pos
         Write-Host "[BASLATILIYOR] In-Place Upgrade baslatiliyor..." -ForegroundColor Green
         Start-Process -FilePath $setupExe -ArgumentList "/auto upgrade /dynamicupdate disable /eula accept"
     }
+    return $true
 }
-# === 2. PARCA SONU ===
+
+# ----------------------------- ANA MENU -----------------------------
 while ($true) {
     Clear-Host
     Write-Host "===================================================================" -ForegroundColor Cyan
@@ -379,143 +769,202 @@ while ($true) {
     Write-Host "-------------------------------------------------------------------" -ForegroundColor DarkGray
     $sec = Read-Host "Select Option / Islem Secin (0-7)"
 
-    switch ($sec) {
-        "1" {
-            $bilgi = Select-WinSurumVeDil
-            if ($null -eq $bilgi) { continue }
-            $w = $bilgi.Win
-            $d = $bilgi.Dil
-            $masaustoIso = "$env:USERPROFILE\Desktop\Windows" + $w + "_" + $d + ".iso"
-            Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso | Out-Null
-            Pause
-        }
-        "2" {
-            Write-Host " 1 - Yeni ISO Indir" -ForegroundColor White
-            Write-Host " 2 - Mevcut ISO Yolunu Gir" -ForegroundColor White
-            Write-Host " 0 - Geri" -ForegroundColor Red
-            $kaynak = Read-Host "Secim (1-2 / 0)"
-            if ($kaynak -eq "0" -or $kaynak -eq "99") { continue }
-            if ($kaynak -eq "2") {
-                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
-                if ($yol -eq "0" -or $yol -eq "99") { continue }
-                if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $false -OfficeSurum "YOK" }
-            } else {
+    try {
+        switch ($sec) {
+            "1" {
                 $bilgi = Select-WinSurumVeDil
-                if ($null -eq $bilgi) { continue }
-                if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya) {
-                    Start-WindowsSetupFromIso -IsoYolu $isoDosya -TemizKurulum $false -OfficeSurum "YOK"
-                }
+                if ($null -eq $bilgi) { break }
+                $w = $bilgi.Win
+                $d = $bilgi.Dil
+                $masaustoIso = "$env:USERPROFILE\Desktop\Windows" + $w + "_" + $d + ".iso"
+                if (Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso) { Write-Host "`n[TAMAM] ISO hazir: $masaustoIso" -ForegroundColor Green }
+                else { Write-Host "`n[HATA] ISO hicbir motorla hazirlanamadi." -ForegroundColor Red }
+                Duraklat
             }
-            Pause
-        }
-        "3" {
-            Write-Host "`n--- TAM OTOMATIK KURULUM PAKETI SECIMI ---" -ForegroundColor Yellow
-            Write-Host " 1 - Tam Otomatik Kurulum (Suruculer + WinRAR + Chrome)" -ForegroundColor White
-            Write-Host " 2 - Office 2021'li Tam Otomatik Kurulum" -ForegroundColor White
-            Write-Host " 3 - Office 2024'lu Tam Otomatik Kurulum" -ForegroundColor White
-            Write-Host " 0 - Geri" -ForegroundColor Red
-            $offSec = Read-Host "Paket Secimi (1-3 / 0) [Varsayilan: 1]"
-            if ($offSec -eq "0" -or $offSec -eq "99") { continue }
-            $officePaket = "YOK"
-            if ($offSec -eq "2") { $officePaket = "2021" }
-            elseif ($offSec -eq "3") { $officePaket = "2024" }
-
-            Write-Host " 1 - Yeni ISO Indir ve Kur" -ForegroundColor White
-            Write-Host " 2 - Mevcut ISO ile Kur" -ForegroundColor White
-            $kaynak = Read-Host "Secim (1-2)"
-            if ($kaynak -eq "0" -or $kaynak -eq "99") { continue }
-            if ($kaynak -eq "2") {
-                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
-                if ($yol -eq "0" -or $yol -eq "99") { continue }
-                if (Test-Path $yol) { Start-WindowsSetupFromIso -IsoYolu $yol -TemizKurulum $true -OfficeSurum $officePaket }
-            } else {
-                $bilgi = Select-WinSurumVeDil
-                if ($null -eq $bilgi) { continue }
-                if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya) {
-                    Start-WindowsSetupFromIso -IsoYolu $isoDosya -TemizKurulum $true -OfficeSurum $officePaket
-                }
-            }
-            Pause
-        }
-        "4" {
-            $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu girin (Geri: 0)").Trim('"')
-            if ($yol -eq "0" -or $yol -eq "99") { continue }
-            if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Pause; continue }
-            Get-Disk | Where-Object { $_.BusType -eq "USB" } | Format-Table Number, FriendlyName, Size
-            $diskNo = Read-Host "Formatlanacak USB Disk Numarasini girin"
-            if ($diskNo -eq "0" -or $diskNo -eq "99") { continue }
-            $onay = Read-Host "DIKKAT: Disk $diskNo tamamen silinecek! Onayliyor musunuz? (E/H)"
-            if ($onay -eq "E" -or $onay -eq "e") {
-                Clear-Disk -Number $diskNo -RemoveData -Confirm:$false
-                $part = New-Partition -DiskNumber $diskNo -UseMaximumSize -IsActive -AssignDriveLetter
-                Format-Volume -Partition $part -FileSystem NTFS -NewFileSystemLabel "FRKOMER_WIN" -Confirm:$false | Out-Null
-                $usbHarf = $part.DriveLetter + ":"
-                $m = Mount-DiskImage -ImagePath $yol -PassThru
-                $isoVol = $m | Get-Volume
-                $isoHarf = $isoVol.DriveLetter + ":"
-                Copy-Item -Path "$isoHarf\*" -Destination "$usbHarf\" -Recurse -Force
-                bootsect.exe /nt60 $usbHarf /force /mbr | Out-Null
-                Dismount-DiskImage -ImagePath $yol | Out-Null
-                Write-Host "[TAMAM] Bootable USB hazirlandi ($usbHarf)!" -ForegroundColor Green
-            }
-            Pause
-        }
-        "5" {
-            Write-Host " 1 - ISO Bagla (Mount)" -ForegroundColor White
-            Write-Host " 2 - ISO Cikar (Dismount)" -ForegroundColor White
-            Write-Host " 0 - Geri" -ForegroundColor Red
-            $islem = Read-Host "Secim (1-2 / 0)"
-            if ($islem -eq "0" -or $islem -eq "99") { continue }
-            $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
-            if ($yol -eq "0" -or $yol -eq "99") { continue }
-            if (Test-Path $yol) {
-                if ($islem -eq "1") {
-                    $m = Mount-DiskImage -ImagePath $yol -PassThru
-                    $v = $m | Get-Volume
-                    $h = $v.DriveLetter + ":"
-                    Write-Host "Baglandi: $h" -ForegroundColor Green
+            "2" {
+                Write-Host " 1 - Yeni ISO Indir" -ForegroundColor White
+                Write-Host " 2 - Mevcut ISO Yolunu Gir" -ForegroundColor White
+                Write-Host " 0 - Geri" -ForegroundColor Red
+                $kaynak = Read-Host "Secim (1-2 / 0)"
+                if ($kaynak -eq "0" -or $kaynak -eq "99") { break }
+                if ($kaynak -eq "2") {
+                    $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                    if ($yol -eq "0" -or $yol -eq "99") { break }
+                    if (Test-Path $yol) { [void](Start-WindowsSetup -IsoYolu $yol -TemizKurulum $false) }
+                    else { Write-Host "ISO bulunamadi!" -ForegroundColor Red }
                 } else {
-                    Dismount-DiskImage -ImagePath $yol | Out-Null
-                    Write-Host "Cikarildi." -ForegroundColor Yellow
+                    $bilgi = Select-WinSurumVeDil
+                    if ($null -eq $bilgi) { break }
+                    if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -KlasorOlur) {
+                        [void](Start-WindowsSetup -IsoYolu $isoDosya -MedyaKlasor $script:MedyaKlasor -TemizKurulum $false)
+                    } else { Write-Host "[HATA] ISO hicbir motorla hazirlanamadi." -ForegroundColor Red }
                 }
+                Duraklat
             }
-            Pause
-        }
-        "6" {
-            $yol = (Read-Host "Windows ISO dosya yolunu girin (Geri: 0)").Trim('"')
-            if ($yol -eq "0" -or $yol -eq "99") { continue }
-            if (Test-Path $yol) {
-                $m = Mount-DiskImage -ImagePath $yol -PassThru
-                $v = $m | Get-Volume
-                $harf = $v.DriveLetter + ":"
-                Dism /Online /Enable-Feature /FeatureName:NetFx3 /All /LimitAccess /Source:"$harf\sources\sxs"
-                Dismount-DiskImage -ImagePath $yol | Out-Null
+            "3" {
+                Write-Host "`n--- TAM OTOMATIK KURULUM PAKETI SECIMI ---" -ForegroundColor Yellow
+                Write-Host " 1 - Tam Otomatik Kurulum (Suruculer + WinRAR + Chrome)" -ForegroundColor White
+                Write-Host " 2 - Office 2021'li Tam Otomatik Kurulum" -ForegroundColor White
+                Write-Host " 3 - Office 2024'lu Tam Otomatik Kurulum" -ForegroundColor White
+                Write-Host " 0 - Geri" -ForegroundColor Red
+                $offSec = Read-Host "Paket Secimi (1-3 / 0) [Varsayilan: 1]"
+                if ($offSec -eq "0" -or $offSec -eq "99") { break }
+                $officePaket = "YOK"
+                if ($offSec -eq "2") { $officePaket = "2021" }
+                elseif ($offSec -eq "3") { $officePaket = "2024" }
+                $officeLisans = "Retail"
+                if ($officePaket -ne "YOK") {
+                    Write-Host "`n--- OFFICE LISANS TURU ---" -ForegroundColor Yellow
+                    Write-Host " 1 - Perakende / Retail (kutu, dijital, OEM anahtar)" -ForegroundColor White
+                    Write-Host " 2 - Hacim / Volume (MAK veya KMS anahtari)" -ForegroundColor White
+                    $lisSec = Read-Host "Lisans turu (1-2) [Varsayilan: 1, Geri: 0]"
+                    if ($lisSec -eq "0" -or $lisSec -eq "99") { break }
+                    if ($lisSec -eq "2") { $officeLisans = "Volume" }
+                }
+
+                Write-Host " 1 - Yeni ISO Indir ve Kur" -ForegroundColor White
+                Write-Host " 2 - Mevcut ISO ile Kur" -ForegroundColor White
+                $kaynak = Read-Host "Secim (1-2)"
+                if ($kaynak -eq "0" -or $kaynak -eq "99") { break }
+                $yol = ""
+                $bilgi = $null
+                if ($kaynak -eq "2") {
+                    $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                    if ($yol -eq "0" -or $yol -eq "99") { break }
+                    if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Duraklat; break }
+                } else {
+                    $bilgi = Select-WinSurumVeDil
+                    if ($null -eq $bilgi) { break }
+                }
+
+                Write-Host "`n!!! DIKKAT !!!" -ForegroundColor Red
+                Write-Host "Bu islem mevcut Windows'un yerine TEMIZ KURULUM baslatir. Kisisel dosyalarinizi once yedekleyin." -ForegroundColor Red
+                Write-Host "Kurulum basladiktan sonra bilgisayar kendiliginden yeniden baslar." -ForegroundColor Red
+                $onay = Read-Host "Devam icin FORMAT yazin (Iptal: Enter)"
+                if ($onay -cne "FORMAT") { Write-Host "Iptal edildi." -ForegroundColor Yellow; Duraklat; break }
+
+                if ($kaynak -eq "2") {
+                    [void](Start-WindowsSetup -IsoYolu $yol -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
+                } else {
+                    if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -KlasorOlur) {
+                        [void](Start-WindowsSetup -IsoYolu $isoDosya -MedyaKlasor $script:MedyaKlasor -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
+                    } else { Write-Host "[HATA] ISO hicbir motorla hazirlanamadi, kurulum baslatilmadi." -ForegroundColor Red }
+                }
+                Duraklat
             }
-            Pause
-        }
-        "7" {
-            Write-Host " 1 - Tum Suruculeri Yedekle" -ForegroundColor White
-            Write-Host " 2 - Yedekten Suruculeri Geri Yukle" -ForegroundColor White
-            Write-Host " 0 - Geri" -ForegroundColor Red
-            $drvSec = Read-Host "Secim (1-2 / 0)"
-            if ($drvSec -eq "0" -or $drvSec -eq "99") { continue }
-            if ($drvSec -eq "1") {
-                New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
-                Export-WindowsDriver -Online -Destination $driverDir | Out-Null
-                Write-Host "[TAMAM] Suruculer yedeklendi: $driverDir" -ForegroundColor Green
-            } elseif ($drvSec -eq "2" -and (Test-Path $driverDir)) {
-                pnputil.exe /add-driver "$driverDir\*.inf" /subdirs /install
-                Write-Host "[TAMAM] Suruculer geri yuklendi!" -ForegroundColor Green
+            "4" {
+                $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu girin (Geri: 0)").Trim('"')
+                if ($yol -eq "0" -or $yol -eq "99") { break }
+                if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Duraklat; break }
+
+                Write-Host " 1 - Sadece UEFI   (GPT + FAT32)"
+                Write-Host " 2 - UEFI + Legacy (MBR + FAT32)  [Varsayilan, her cihazda acilir]"
+                $mod = Read-Host "Mod (1-2)"
+                $gpt = ($mod -eq "1")
+
+                $usbler = @(Get-Disk | Where-Object { $_.BusType -eq "USB" -and -not $_.IsSystem -and -not $_.IsBoot })
+                if ($usbler.Count -eq 0) { Write-Host "USB disk bulunamadi." -ForegroundColor Red; Duraklat; break }
+                $usbler | Format-Table Number, FriendlyName, @{ n = "GB"; e = { [math]::Round($_.Size / 1GB, 1) } } -AutoSize | Out-Host
+                $diskNo = Read-Host "Formatlanacak USB Disk Numarasini girin (Geri: 0)"
+                if ($diskNo -eq "0" -or $diskNo -eq "99") { break }
+                $hedefDisk = $usbler | Where-Object { "$($_.Number)" -eq $diskNo }
+                if (-not $hedefDisk) { Write-Host "Gecersiz disk! Sadece listedeki USB diskler secilebilir." -ForegroundColor Red; Duraklat; break }
+                if ($hedefDisk.Size -lt 7GB) { Write-Host "USB en az 8 GB olmali." -ForegroundColor Red; Duraklat; break }
+                $onay = Read-Host "DIKKAT: Disk $diskNo ($($hedefDisk.FriendlyName)) tamamen silinecek! Onayliyor musunuz? (E/H)"
+                if ($onay -ne "E" -and $onay -ne "e") { break }
+
+                $n = [int]$diskNo
+                Clear-Disk -Number $n -RemoveData -RemoveOEM -Confirm:$false
+                $stil = "MBR"; if ($gpt) { $stil = "GPT" }
+                if ((Get-Disk -Number $n).PartitionStyle -eq "RAW") { Initialize-Disk -Number $n -PartitionStyle $stil }
+                $boyut = [int64][math]::Min([int64]$hedefDisk.Size - 64MB, 32GB - 1MB)
+                if ($gpt) { $part = New-Partition -DiskNumber $n -Size $boyut -AssignDriveLetter }
+                else      { $part = New-Partition -DiskNumber $n -Size $boyut -AssignDriveLetter -IsActive }
+                Format-Volume -Partition $part -FileSystem FAT32 -NewFileSystemLabel "FRKOMER_WIN" -Confirm:$false | Out-Null
+                $usbHarf = "$($part.DriveLetter):"
+
+                Mount-DiskImage -ImagePath $yol | Out-Null
+                try {
+                    $isoVol = Get-DiskImage -ImagePath $yol | Get-Volume
+                    $isoHarf = "$($isoVol.DriveLetter):"
+                    Write-Host "Dosyalar kopyalaniyor..." -ForegroundColor Cyan
+                    & robocopy.exe "$isoHarf\" "$usbHarf\" /E /XF install.wim /NFL /NDL /NJH /NJS /NP | Out-Null
+                    if ($LASTEXITCODE -ge 8) { throw "Kopyalama hatasi (robocopy $LASTEXITCODE). FAT32'de 4 GB ustu dosya olabilir." }
+                    $wim = "$isoHarf\sources\install.wim"
+                    if (Test-Path $wim) {
+                        Write-Host "install.wim FAT32 icin bolunuyor..." -ForegroundColor Cyan
+                        Invoke-Dism @("/Split-Image", "/ImageFile:$wim", "/SWMFile:$usbHarf\sources\install.swm", "/FileSize:3800")
+                    }
+                    if (-not $gpt) {
+                        $bs = "$isoHarf\boot\bootsect.exe"
+                        if (Test-Path $bs) { & $bs /nt60 $usbHarf /force /mbr | Out-Null }
+                        else { Write-Host "UYARI: bootsect.exe ISO'da yok; Legacy acilis calismayabilir." -ForegroundColor Yellow }
+                    }
+                    Write-Host "[TAMAM] Bootable USB hazirlandi ($usbHarf)!" -ForegroundColor Green
+                } finally { Dismount-DiskImage -ImagePath $yol | Out-Null }
+                Duraklat
             }
-            Pause
+            "5" {
+                Write-Host " 1 - ISO Bagla (Mount)" -ForegroundColor White
+                Write-Host " 2 - ISO Cikar (Dismount)" -ForegroundColor White
+                Write-Host " 0 - Geri" -ForegroundColor Red
+                $islem = Read-Host "Secim (1-2 / 0)"
+                if ($islem -eq "0" -or $islem -eq "99") { break }
+                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                if ($yol -eq "0" -or $yol -eq "99") { break }
+                if (Test-Path $yol) {
+                    if ($islem -eq "1") {
+                        Mount-DiskImage -ImagePath $yol | Out-Null
+                        $v = Get-DiskImage -ImagePath $yol | Get-Volume
+                        Write-Host "Baglandi: $($v.DriveLetter):" -ForegroundColor Green
+                    } else {
+                        Dismount-DiskImage -ImagePath $yol | Out-Null
+                        Write-Host "Cikarildi." -ForegroundColor Yellow
+                    }
+                } else { Write-Host "ISO bulunamadi!" -ForegroundColor Red }
+                Duraklat
+            }
+            "6" {
+                $yol = (Read-Host "Windows ISO dosya yolunu girin (Geri: 0)").Trim('"')
+                if ($yol -eq "0" -or $yol -eq "99") { break }
+                if (Test-Path $yol) {
+                    Mount-DiskImage -ImagePath $yol | Out-Null
+                    try {
+                        $v = Get-DiskImage -ImagePath $yol | Get-Volume
+                        & dism.exe /Online /Enable-Feature /FeatureName:NetFx3 /All /LimitAccess "/Source:$($v.DriveLetter):\sources\sxs"
+                        if ($LASTEXITCODE -eq 0) { Write-Host "[TAMAM] .NET 3.5 kuruldu." -ForegroundColor Green }
+                        else { Write-Host "[HATA] DISM kodu: $LASTEXITCODE" -ForegroundColor Red }
+                    } finally { Dismount-DiskImage -ImagePath $yol | Out-Null }
+                } else { Write-Host "ISO bulunamadi!" -ForegroundColor Red }
+                Duraklat
+            }
+            "7" {
+                Write-Host " 1 - Tum Suruculeri Yedekle" -ForegroundColor White
+                Write-Host " 2 - Yedekten Suruculeri Geri Yukle" -ForegroundColor White
+                Write-Host " 0 - Geri" -ForegroundColor Red
+                $drvSec = Read-Host "Secim (1-2 / 0)"
+                if ($drvSec -eq "0" -or $drvSec -eq "99") { break }
+                if ($drvSec -eq "1") {
+                    New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
+                    Export-WindowsDriver -Online -Destination $driverDir | Out-Null
+                    Write-Host "[TAMAM] Suruculer yedeklendi: $driverDir" -ForegroundColor Green
+                } elseif ($drvSec -eq "2" -and (Test-Path $driverDir)) {
+                    & pnputil.exe /add-driver "$driverDir\*.inf" /subdirs /install
+                    Write-Host "[TAMAM] Suruculer geri yuklendi!" -ForegroundColor Green
+                } else { Write-Host "Yedek klasoru bulunamadi: $driverDir" -ForegroundColor Red }
+                Duraklat
+            }
+            "0" {
+                Clear-History -ErrorAction SilentlyContinue
+                $histPath = (Get-PSReadLineOption).HistorySavePath
+                if ($histPath -and (Test-Path $histPath)) { Remove-Item $histPath -Force -ErrorAction SilentlyContinue }
+                Clear-Host
+                exit 0
+            }
+            default { }
         }
-        "0" {
-            Clear-History -ErrorAction SilentlyContinue
-            $histPath = (Get-PSReadLineOption).HistorySavePath
-            if ($histPath -and (Test-Path $histPath)) { Remove-Item $histPath -Force -ErrorAction SilentlyContinue }
-            Clear-Host
-            exit 0
-        }
+    } catch {
+        Write-Host "`n[HATA] $($_.Exception.Message)" -ForegroundColor Red
+        Duraklat
     }
 }
-# === 3. PARCA SONU ===
