@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 2)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.2 rev. 2: OEM anahtarli bilgisayarlarda SetupComplete atlanirsa ikinci tetik (Baslangic klasoru) + cift calisma kilidi, Fido hata metni gorunur, GPU: marka PC'de nvidia.com acilmaz + NVIDIA Kontrol Paneli, Windows.old bilgisi.
   - v1.2: 0 = bir ust menu, 99 = dogrudan ana menu (Control Center); ISO menusunde 0/99 ana menuye doner (pencereyi kapatmaz).
   - Motorlar: A = Microsoft (Fido), B = Microsoft ESD (SHA1 dogrulamali), C = GitHub yedek (SHA-256 dogrulamali).
   - Secenek 3 (temiz kurulum) FORMAT yazdirmadan baslamaz. USB secenegi sadece listedeki USB diskleri kabul eder.
@@ -226,11 +227,18 @@ function Get-IsoFido {
         if (-not $fidoOk) { throw "Fido betigi indirilemedi." }
         $link = $null
         for ($tur = 1; $tur -le 2 -and -not $link; $tur++) {
-            $cikti = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
+            $eskiEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            $cikti = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl 2>&1
+            $ErrorActionPreference = $eskiEap
             $link = $cikti | Where-Object { $_ -match '^https://\S+' } | Select-Object -First 1
             if (-not $link -and $tur -lt 2) { Start-Sleep -Seconds 5 }
         }
-        if (-not $link) { Write-Host "[1/2 MOTOR - A] Baglanti alinamadi (IP/oturum engeli olabilir)." -ForegroundColor Yellow; return $false }
+        if (-not $link) {
+            $hataMetni = (($cikti | Out-String).Trim())
+            if ($hataMetni.Length -gt 400) { $hataMetni = $hataMetni.Substring(0, 400) }
+            Write-Host "[1/2 MOTOR - A] Baglanti alinamadi (IP/oturum engeli olabilir). Fido cevabi: $hataMetni" -ForegroundColor Yellow
+            return $false
+        }
         Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi, indiriliyor (kaldigi yerden devam eder)..." -ForegroundColor Green
         $ok = Invoke-ResilientDownload -Url $link.Trim() -OutFile $HedefYol -UserAgent $UA
         if ($ok -and (Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
@@ -422,6 +430,9 @@ if (-not $wp.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\PostInstall.ps1'
     exit
 }
+# Cift tetik korumasi: RunOnce ve Baslangic klasoru ayni anda tetikleyebilir. Bittiyse tekrar calismaz, ikinci kopya hemen cikar.
+if (Test-Path "C:\FRKOMER_PostInstall.done") { exit }
+try { $script:kilit = [System.IO.File]::Open("C:\FRKOMER_PostInstall.lock", [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) } catch { exit }
 Start-Transcript -Path "C:\FRKOMER_PostInstall.log" -Append | Out-Null
 
 # Indirmeler ilerleme cubugu cizerse PS 5.1'de cok yavaslar
@@ -602,12 +613,27 @@ if ($uretici -match "DELL") {
     Start-Process "https://www.monsternotebook.com.tr/suruculer/"
 }
 
-# 3. Ekran karti (resmi uygulama / resmi sayfa)
+# 3. Ekran karti. Marka bilgisayar: surucu markanin kendi aracindan/sayfasindan alinir, nvidia.com/amd.com sayfasi ACILMAZ.
+# Emin degilsek (anakart adi, bos model vb.) toplama sayilir ve resmi sayfa acilir.
+$uretAd = ([string]$cs.Manufacturer).ToUpper()
+$modelAd = ([string]$cs.Model).ToUpper()
+$markaPC = $false
+if (($uretAd -match "DELL|HP|HEWLETT|LENOVO|ASUS|ACER|MONSTER|CASPER|EXPER|SAMSUNG|TOSHIBA|HUAWEI|FUJITSU|MICRO-STAR|MSI") -and ($modelAd -notmatch "SYSTEM PRODUCT NAME|TO BE FILLED|O\.E\.M\.|DEFAULT STRING|^MS-\d")) { $markaPC = $true }
 if ($gpuList -match "NVIDIA") {
-    Winget-Kur "Nvidia.NVIDIAApp"
-    Start-Process "https://www.nvidia.com/Download/index.aspx"
+    # NVIDIA App: surucu guncelleme uygulamasi. Kontrol Paneli: Microsoft Store uygulamasi (dunku Bakim testinde calisan yontem).
+    Winget-Kur "Nvidia.NVIDIAApp" | Out-Null
+    if ($wingetVar) {
+        for ($d = 1; $d -le 2; $d++) {
+            winget install --id 9NF8H0H7WMLT --source msstore --silent --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 20
+        }
+    }
+    if ($markaPC) { Ozet-Ekle "BILGI  [GPU] Marka bilgisayar ($($cs.Manufacturer) $($cs.Model)): ekran karti surucusu markanin kendi aracindan alinmali. nvidia.com sayfasi ACILMADI. NVIDIA App ve Kontrol Paneli kurulmaya calisildi." }
+    else { Start-Process "https://www.nvidia.com/Download/index.aspx"; Ozet-Ekle "BILGI  [GPU] Toplama bilgisayar: nvidia.com surucu sayfasi acildi." }
 } elseif ($gpuList -match "AMD|RADEON") {
-    Start-Process "https://www.amd.com/en/support/download/drivers.html"
+    if ($markaPC) { Ozet-Ekle "BILGI  [GPU] Marka bilgisayar: AMD surucusu markanin kendi aracindan alinmali, amd.com sayfasi ACILMADI." }
+    else { Start-Process "https://www.amd.com/en/support/download/drivers.html"; Ozet-Ekle "BILGI  [GPU] Toplama bilgisayar: amd.com surucu sayfasi acildi." }
 }
 
 # 4. Aygit Yoneticisi'nde kalan sari unlemli suruculer: SDIO (link ayarlandiysa)
@@ -689,9 +715,13 @@ if (Test-Path $offSetup) { Start-Process -FilePath $offSetup -ArgumentList '/con
 $sonTemplate = @'
 # 9. Gecici kurulum ayarini geri al ve ozet yaz
 Remove-ItemProperty -Path "HKLM:\SYSTEM\Setup\MoSetup" -Name "AllowUpgradesWithUnsupportedTPMOrCPU" -ErrorAction SilentlyContinue
+if (Test-Path "C:\Windows.old") { Ozet-Ekle "BILGI  C:\Windows.old var: eski Windows dosyalari diskte duruyor (yer kaplar, musteri verisi icerir)." } else { Ozet-Ekle "BILGI  C:\Windows.old yok." }
 try { Set-Content -Path "C:\FRKOMER_Ozet.txt" -Value ($script:Ozet -join "`r`n") } catch {}
 Write-Host "FRKOMER kurulum sonrasi islemler tamamlandi. Ozet: C:\FRKOMER_Ozet.txt"
+try { Set-Content -Path "C:\FRKOMER_PostInstall.done" -Value (Get-Date).ToString("s") } catch {}
+Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\FRKOMER_PostInstall.cmd" -Force -ErrorAction SilentlyContinue
 try { Stop-Transcript | Out-Null } catch {}
+try { $script:kilit.Close() } catch {}
 '@
 
 # ----------------------------- KURULUM BASLATICI -----------------------------
@@ -743,6 +773,17 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "FRKOMER_Pos
 '@
         $setupCmd = $setupCmd.Replace("`r`n", "`n").Replace("`n", "`r`n")
         [System.IO.File]::WriteAllText("$oemScripts\SetupComplete.cmd", $setupCmd, $enc)
+
+        # Ikinci tetik: OEM urun anahtarli bilgisayarlarda Windows SetupComplete.cmd'yi ATLAYABILIR. Baslangic klasoru ilk oturum acilisinda calisir.
+        $oemStartup = Join-Path $kaynak 'sources\$OEM$\$1\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp'
+        New-Item -ItemType Directory -Force -Path $oemStartup | Out-Null
+        $startCmd = @'
+@echo off
+if exist "C:\FRKOMER_PostInstall.done" (del "%~f0" & exit /b)
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Windows\Setup\Scripts\PostInstall.ps1"
+'@
+        $startCmd = $startCmd.Replace("`r`n", "`n").Replace("`n", "`r`n")
+        [System.IO.File]::WriteAllText("$oemStartup\FRKOMER_PostInstall.cmd", $startCmd, $enc)
     }
 
     $setupExe = Join-Path $kaynak "setup.exe"
