@@ -18,6 +18,40 @@ elseif ($sysCulture -like "de-*") { $fidoLang = "German" }
 elseif ($sysCulture -like "fr-*") { $fidoLang = "French" }
 elseif ($sysCulture -like "uk-*") { $fidoLang = "Ukrainian" }
 
+function Wait-Internet {
+    $uyariVerildi = $false
+    while ($true) {
+        $p1 = Test-Connection -ComputerName "1.1.1.1" -Count 1 -Quiet -ErrorAction SilentlyContinue
+        $p2 = if (-not $p1) { Test-Connection -ComputerName "8.8.8.8" -Count 1 -Quiet -ErrorAction SilentlyContinue } else { $true }
+        if ($p1 -or $p2) {
+            if ($uyariVerildi) {
+                Clear-DnsClientCache -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 2
+                Write-Host "`n[AG OK] Superbox baglantisi geri geldi, kaldigi yerden devam ediliyor..." -ForegroundColor Green
+            }
+            break
+        }
+        $uyariVerildi = $true
+        Write-Host "`r[SUPERBOX UYARI] Baglanti koptu / baz istasyonu degisiyor, bekleniyor...   " -NoNewline -ForegroundColor Yellow
+        Start-Sleep -Seconds 3
+    }
+}
+
+function Invoke-ResilientDownload {
+    param([string]$Url, [string]$OutFile, [string]$UserAgent = "Mozilla/5.0")
+    for ($deneme = 1; $deneme -le 25; $deneme++) {
+        Wait-Internet
+        & curl.exe -L -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 512 --speed-time 30 $Url -o $OutFile
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $OutFile)) {
+            return $true
+        }
+        Write-Host "`n[SUPERBOX UYARI] Aktarim duraksadi (Deneme $deneme/25), baglanti yenilenip kaldigi bayttan devam ediliyor..." -ForegroundColor Yellow
+        Clear-DnsClientCache -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 4
+    }
+    return $false
+}
+
 function Select-WinSurumVeDil {
     Write-Host "`n--- WINDOWS SURUM SECIMI ---" -ForegroundColor Yellow
     Write-Host " 1 - Windows 11" -ForegroundColor White
@@ -52,35 +86,39 @@ function Select-WinSurumVeDil {
 
 function Get-HibritIso {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
-    $sep = [string][char]58 + [char]47 + [char]47
+    $proto = "https" + [char]58 + [char]47 + [char]47
     $ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    Wait-Internet
 
-    # 1A MOTORU: Canli Microsoft Web API (Taze GUID ile IP/Oturum Engel Asimi)
+    # 1A MOTORU: Canli Microsoft Web API (Superbox IP Degisimine Karsi Link Yenilemeli)
     try {
         Write-Host "`n[1/2 MOTOR - A] Microsoft resmi web sunucusundan Windows $WinSurum ($Dil) isteniyor..." -ForegroundColor Cyan
-        $yeniGuid = [guid]::NewGuid().ToString()
-        $fidoYol = "$env:TEMP\fido_" + $yeniGuid.Substring(0,8) + ".ps1"
-        $fidoHost = "raw.githubusercontent" + ".com"
-        $fidoUrl = "https" + $sep + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
-        Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 20
+        for ($tur = 1; $tur -le 3; $tur++) {
+            Wait-Internet
+            $yeniGuid = [guid]::NewGuid().ToString()
+            $fidoYol = "$env:TEMP\fido_" + $yeniGuid.Substring(0,8) + ".ps1"
+            $fidoHost = "raw.githubusercontent" + ".com"
+            $fidoUrl = $proto + $fidoHost + "/pbatard/Fido/master/Fido.ps1"
+            Invoke-WebRequest -Uri $fidoUrl -OutFile $fidoYol -UseBasicParsing -TimeoutSec 25
 
-        $fidoKod = Get-Content $fidoYol -Raw
-        $fidoKod = $fidoKod -replace '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', $yeniGuid
-        [System.IO.File]::WriteAllText($fidoYol, $fidoKod, [System.Text.UTF8Encoding]::new($false))
+            $fidoKod = Get-Content $fidoYol -Raw
+            $fidoKod = $fidoKod -replace '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', $yeniGuid
+            [System.IO.File]::WriteAllText($fidoYol, $fidoKod, [System.Text.UTF8Encoding]::new($false))
 
-        $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
-        Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
+            $cikti = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fidoYol -Win $WinSurum -Lang $Dil -Arch x64 -GetUrl
+            Remove-Item $fidoYol -Force -ErrorAction SilentlyContinue
 
-        $link = $null
-        foreach ($satir in $cikti) {
-            if ($satir -like "http*://*.iso*") { $link = $satir.Trim(); break }
-        }
-        if ($link) {
-            Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi, kaldigi yerden devam destekli indiriliyor..." -ForegroundColor Green
-            & curl.exe -L -C - -A $ua --ssl-no-revoke --retry 5 --retry-delay 3 $link -o $HedefYol
-            if ((Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
-                Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
-                return $true
+            $link = $null
+            foreach ($satir in $cikti) {
+                if ($satir -like "http*://*.iso*") { $link = $satir.Trim(); break }
+            }
+            if ($link) {
+                Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi (Tur $tur/3), Superbox korumali indiriliyor..." -ForegroundColor Green
+                $ok = Invoke-ResilientDownload -Url $link -OutFile $HedefYol -UserAgent $ua
+                if ($ok -and (Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
+                    Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
+                    return $true
+                }
             }
         }
     } catch {}
@@ -100,28 +138,27 @@ function Get-HibritIso {
         }
         $mctHost = "go.microsoft" + ".com"
         $cabUrl = if ($WinSurum -eq "10") {
-            "https" + $sep + $mctHost + "/fwlink/?LinkId=841361"
+            $proto + $mctHost + "/fwlink/?LinkId=841361"
         } else {
-            "https" + $sep + $mctHost + "/fwlink/?LinkId=2156292"
+            $proto + $mctHost + "/fwlink/?LinkId=2156292"
         }
 
         $esdWork = "$workDir\ESD_MCT"
         New-Item -ItemType Directory -Force -Path $esdWork | Out-Null
         $cabDosya = "$esdWork\products.cab"
-        & curl.exe -L -A $ua --ssl-no-revoke --retry 3 $cabUrl -o $cabDosya
-        if (Test-Path $cabDosya) {
+        if (Invoke-ResilientDownload -Url $cabUrl -OutFile $cabDosya -UserAgent $ua) {
             expand.exe $cabDosya "$esdWork\products.xml" | Out-Null
             [xml]$xml = Get-Content "$esdWork\products.xml"
             $esdNode = $xml.MCT.Catalogs.Catalog.PublishedMedia.Files.File | Where-Object {
-                $_.LanguageCode -eq $langKod -and $_.Architecture -eq "x64" -and $_.Edition -match "CLIENTCONSUMER"
+                $_.LanguageCode -eq $langKod -and $_.Architecture -eq "x64" -and $_.FilePath -like "*.esd"
             } | Select-Object -First 1
 
             if ($esdNode -and $esdNode.FilePath) {
                 $esdUrl = $esdNode.FilePath
                 $esdDosya = "$esdWork\install.esd"
-                Write-Host "[1/2 MOTOR - B] Resmi Microsoft ESD bulundu ($langKod), kesinti korumali indiriliyor..." -ForegroundColor Green
-                & curl.exe -L -C - -A $ua --ssl-no-revoke --retry 5 --retry-delay 3 $esdUrl -o $esdDosya
-                if ((Test-Path $esdDosya) -and ((Get-Item $esdDosya).Length -gt 2.5GB)) {
+                Write-Host "[1/2 MOTOR - B] Resmi Microsoft ESD bulundu ($langKod), Superbox korumali indiriliyor..." -ForegroundColor Green
+                $esdOk = Invoke-ResilientDownload -Url $esdUrl -OutFile $esdDosya -UserAgent $ua
+                if ($esdOk -and (Test-Path $esdDosya) -and ((Get-Item $esdDosya).Length -gt 2.5GB)) {
                     Write-Host "[1/2 MOTOR - B] Resmi ESD indirildi, bootable ISO yapisina donusturuluyor..." -ForegroundColor Cyan
                     $isoRoot = "$esdWork\ISORoot"
                     Remove-Item $isoRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -131,7 +168,7 @@ function Get-HibritIso {
                     $oscdimg = "$env:SystemRoot\System32\oscdimg.exe"
                     if (-not (Test-Path $oscdimg)) {
                         $ghOsc = "github" + ".com"
-                        Invoke-WebRequest -Uri ("https" + $sep + $ghOsc + "/pbatard/rufus/raw/master/res/loc/oscdimg.exe") -OutFile "$esdWork\oscdimg.exe" -UseBasicParsing -ErrorAction SilentlyContinue
+                        Invoke-ResilientDownload -Url ($proto + $ghOsc + "/pbatard/rufus/raw/master/res/loc/oscdimg.exe") -OutFile "$esdWork\oscdimg.exe" -UserAgent $ua | Out-Null
                         if (Test-Path "$esdWork\oscdimg.exe") { $oscdimg = "$esdWork\oscdimg.exe" }
                     }
                     if (Test-Path $oscdimg) {
@@ -148,7 +185,7 @@ function Get-HibritIso {
         }
         Remove-Item $esdWork -Recurse -Force -ErrorAction SilentlyContinue
     } catch {
-        Write-Host "[1/2 MOTOR UYARI] Dusuk hiz veya baglanti siniri nedeniyle GitHub Kurtarma Deposuna geciliyor..." -ForegroundColor Yellow
+        Write-Host "[1/2 MOTOR UYARI] Canli Microsoft kanallari yanit vermedi, GitHub Kurtarma Deposuna geciliyor..." -ForegroundColor Yellow
     }
 # === 1. PARCA SONU ===
     Write-Host "`n[2/2 MOTOR] GitHub Kurtarma Deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
@@ -159,12 +196,13 @@ function Get-HibritIso {
         $parcaSayisi = 4
     }
     $ghHost = "github" + ".com"
-    $baseUrl = "https" + $sep + $ghHost + "/frkomer/Bakim/releases/download/v2.0"
+    $baseUrl = $proto + $ghHost + "/frkomer/Bakim/releases/download/v2.0"
 
     $parcaDir = "$workDir\Parcalar"
     New-Item -ItemType Directory -Force -Path $parcaDir | Out-Null
 
     try {
+        Wait-Internet
         $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 25).Content
         if ($rawHash -is [byte[]]) {
             $rawHash = [System.Text.Encoding]::UTF8.GetString($rawHash)
@@ -174,9 +212,9 @@ function Get-HibritIso {
         for ($i = 1; $i -le $parcaSayisi; $i++) {
             $parcaAd = $prefix + "_part0" + $i + ".bin"
             $hedefParca = "$parcaDir\$parcaAd"
-            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd (Kesinti Korumali)..." -ForegroundColor Cyan
-            & curl.exe -L -C - --ssl-no-revoke --retry 8 --retry-delay 3 "$baseUrl/$parcaAd" -o $hedefParca
-            if (-not (Test-Path $hedefParca) -or ((Get-Item $hedefParca).Length -lt 1MB)) {
+            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd (Superbox Kesinti Korumali)..." -ForegroundColor Cyan
+            $parcaOk = Invoke-ResilientDownload -Url "$baseUrl/$parcaAd" -OutFile $hedefParca -UserAgent $ua
+            if (-not $parcaOk -or -not (Test-Path $hedefParca) -or ((Get-Item $hedefParca).Length -lt 1MB)) {
                 throw "Parca indirilemedi: $parcaAd"
             }
         }
@@ -233,7 +271,7 @@ function Start-WindowsSetupFromIso {
         $odtHost = "officecdn.microsoft" + ".com"
         $odtTamUrl = "https" + $sep + $odtHost + "/pr/wsus/setup.exe"
         $officeBlok = @"
-# 4. Microsoft Office $OfficeSurum ProPlus (x64) Resmi ODT Katilimsiz Kurulum
+# 5. Microsoft Office $OfficeSurum ProPlus (x64) Resmi ODT Katilimsiz Kurulum
 ${dolar}offDir = "C:\FRKOMER_Office"
 New-Item -ItemType Directory -Force -Path ${dolar}offDir | Out-Null
 ${dolar}offLang = "en-us"
@@ -250,14 +288,15 @@ if (Test-Path "${dolar}offDir\setup.exe") {
     $postPs1 = @'
 $ErrorActionPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Start-Sleep -Seconds 15
+while (-not (Test-Connection -ComputerName "1.1.1.1" -Count 1 -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 3 }
 
 $sep = [string][char]58 + [char]47 + [char]47
 $cs = Get-CimInstance Win32_ComputerSystem
 $uretici = ($cs.Manufacturer + " " + $cs.Model).ToUpper()
 $gpuList = (Get-CimInstance Win32_VideoController).Name -join " "
+$oemMarkaMi = $uretici -match "ASUS|LENOVO|DELL|HP|HEWLETT|MONSTER|CLEVO|TONGFANG|ACER"
 
-# 1. Resmi Marka (Asus, Monster, HP, Dell, Lenovo) veya Toplama GPU (NVIDIA / AMD) Surucusu
+# 1. OEM Marka Resmi Uygulamasi (Asus, Lenovo, Dell, HP, Monster)
 if ($uretici -match "ASUS") {
     winget install --id ASUS.MyASUS --silent --accept-package-agreements --accept-source-agreements
 } elseif ($uretici -match "HP|HEWLETT") {
@@ -271,15 +310,17 @@ if ($uretici -match "ASUS") {
     Start-Process ("https" + $sep + $mHost + "/suruculer/")
 }
 
+# 2. Ekran Karti Uygulamasi (OEM Surucuyu Bozmadan NVIDIA App / AMD Adrenalin Kurulumu)
 if ($gpuList -match "NVIDIA") {
-    winget install --id Nvidia.GeForceExperience --silent --accept-package-agreements --accept-source-agreements
+    winget install --id Nvidia.NvidiaApp --silent --accept-package-agreements --accept-source-agreements
 } elseif ($gpuList -match "AMD|RADEON") {
-    winget install --id AMD.RyzenMaster --silent --accept-package-agreements --accept-source-agreements
-    $aHost = "www.amd" + ".com"
-    Start-Process ("https" + $sep + $aHost + "/en/support/download/drivers.html")
+    if (-not $oemMarkaMi) {
+        $aHost = "www.amd" + ".com"
+        Start-Process ("https" + $sep + $aHost + "/en/support/download/drivers.html")
+    }
 }
 
-# 2. Aygit Yoneticisi Sari Unlemli Suruculer (Snappy Driver Installer Origin - SDIO)
+# 3. Aygit Yoneticisi Sari Unlemli Suruculer (Snappy Driver Installer Origin - SDIO)
 $sdioDir = "C:\FRKOMER_SDIO"
 New-Item -ItemType Directory -Force -Path $sdioDir | Out-Null
 $sdioZip = "$sdioDir\sdio.zip"
@@ -291,9 +332,14 @@ if (Test-Path $sdioZip) {
     if ($sdioExe) { Start-Process -FilePath $sdioExe.FullName -ArgumentList "-autoinstall -nostop" -Wait }
 }
 
-# 3. WinRAR ve Google Chrome Katilimsiz Kurulum
+# 4. WinRAR, Google Chrome ve Bellek Butunlugu (HVCI) Onarimi
 winget install --id RARLab.WinRAR --silent --accept-package-agreements --accept-source-agreements
 winget install --id Google.Chrome --silent --accept-package-agreements --accept-source-agreements
+
+bcdedit /set hypervisorlaunchtype auto | Out-Null
+$hvciPath = "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"
+New-Item -Path $hvciPath -Force | Out-Null
+Set-ItemProperty -Path $hvciPath -Name "Enabled" -Value 1 -Type DWord -Force
 '@ + "`r`n" + $officeBlok
 
     [System.IO.File]::WriteAllText("$oemScripts\PostInstall.ps1", $postPs1, [System.Text.UTF8Encoding]::new($false))
@@ -473,4 +519,3 @@ while ($true) {
     }
 }
 # === 3. PARCA SONU ===
-
