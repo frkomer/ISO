@@ -1,7 +1,10 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 6)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 9)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.2 rev. 9: yedek menusu yeniden duzenlendi (1 Yedeksiz / 2 C: / 3 Harici-USB / 4 Ikinci ic disk); yedek basarisiz olursa menu tekrar gelir; hedefte yer yoksa alt menu (buyuk klasorleri atla / harici / ikinci disk).
+  - v1.2 rev. 8: yedek hedefi olarak USB'nin yani sira bilgisayardaki 2. fiziksel ic HDD/SSD de listelenir (C: diski haric).
+  - v1.2 rev. 7: yedege Resimler, Videolar, Muzik ve Chrome yer imleri (Bookmarks) eklendi.
   - v1.2 rev. 6: harici hedef FAT32 ve 4 GB ustu dosya varsa 'NTFS'ye donusturulsun mu?' sorulur (convert; dosyalar silinmez).
   - v1.2 rev. 5: C:'de yedek icin yer yetmezse harici disk/USB'ye yonlendirme sorulur (E ise harici hedef secimine gecer).
   - v1.2 rev. 4: yedek menusunde sistem diskindeki D:/E: gibi diger bolumlerin TUM icerigi de (bolum bazinda E/H) yedeklenebilir.
@@ -811,9 +814,22 @@ function Get-YedekKaynaklari {
     $profiller = @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Special -and $_.LocalPath -and (Test-Path $_.LocalPath) })
     foreach ($p in $profiller) {
         $kul = Split-Path $p.LocalPath -Leaf
-        foreach ($k in @("Desktop", "Documents", "Downloads")) {
+        foreach ($k in @("Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music")) {
             $yol = Join-Path $p.LocalPath $k
             if (Test-Path $yol) { [void]$liste.Add([pscustomobject]@{ Kullanici = $kul; Klasor = $k; Yol = $yol }) }
+        }
+        # Chrome yer imleri (Bookmarks dosyasi; her profil icin). Oturum acik olsa da okunabilir.
+        $cd = Join-Path $p.LocalPath "AppData\Local\Google\Chrome\User Data"
+        if (Test-Path $cd) {
+            foreach ($pr in @(Get-ChildItem -Path $cd -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "Default" -or $_.Name -like "Profile *" })) {
+                $dl = @()
+                $bt = [int64]0
+                foreach ($dn in @("Bookmarks", "Bookmarks.bak")) {
+                    $dy = Join-Path $pr.FullName $dn
+                    if (Test-Path $dy) { $dl += $dn; $bt += (Get-Item $dy -Force).Length }
+                }
+                if ($dl.Count -gt 0) { [void]$liste.Add([pscustomobject]@{ Kullanici = $kul; Klasor = ("Chrome_YerImleri_" + ($pr.Name -replace ' ', '_')); Yol = $pr.FullName; Dosyalar = $dl; Boyut = $bt }) }
+            }
         }
         $od = @(Get-ChildItem -Path $p.LocalPath -Directory -Filter "OneDrive*" -ErrorAction SilentlyContinue)
         if ($od.Count -gt 0) { Write-Host "   BILGI: $kul kullanicisinda OneDrive klasoru var; bulutta duran dosyalar yedeklenmez (OneDrive'dan geri gelir)." -ForegroundColor DarkYellow }
@@ -846,15 +862,19 @@ function Get-KlasorBoyut([string]$Yol) {
     return $t
 }
 
-# Takili USB/harici diskler (sistem ve boot diski haric; Ventoy bolumleri haric).
+# Yedek hedefi olabilecek diskler: USB/harici diskler VE bilgisayardaki 2. fiziksel ic HDD/SSD (C:'nin bulundugu disk, sistem/boot diski, sanal ve optik suruculer haric; Ventoy bolumleri haric).
 function Get-HariciHedefler {
     $liste = New-Object System.Collections.ArrayList
     try {
-        foreach ($d in @(Get-Disk | Where-Object { $_.BusType -eq "USB" -and -not $_.IsSystem -and -not $_.IsBoot })) {
+        $sysDisk = -1
+        try { $sysDisk = [int](Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(":") -ErrorAction Stop).DiskNumber } catch {}
+        foreach ($d in @(Get-Disk | Where-Object { -not $_.IsSystem -and -not $_.IsBoot -and $_.Number -ne $sysDisk -and $_.BusType -notin @("File Backed Virtual", "Virtual", "iSCSI", "Spaces") })) {
+            $tur = "Dahili"
+            if ($d.BusType -eq "USB") { $tur = "USB/Harici" }
             foreach ($p in @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter })) {
                 $v = Get-Volume -DriveLetter $p.DriveLetter -ErrorAction SilentlyContinue
                 if ($v -and $v.FileSystem -and ($v.FileSystemLabel -ne "VTOYEFI") -and ($v.FileSystemLabel -ne "Ventoy")) {
-                    [void]$liste.Add([pscustomobject]@{ Harf = [string]$p.DriveLetter; Etiket = [string]$v.FileSystemLabel; FS = [string]$v.FileSystem; BosBayt = [int64]$v.SizeRemaining; Disk = [string]$d.FriendlyName })
+                    [void]$liste.Add([pscustomobject]@{ Harf = [string]$p.DriveLetter; Etiket = [string]$v.FileSystemLabel; FS = [string]$v.FileSystem; BosBayt = [int64]$v.SizeRemaining; Disk = ($tur + ": " + [string]$d.FriendlyName); Tur = $tur })
                 }
             }
         }
@@ -863,39 +883,103 @@ function Get-HariciHedefler {
 }
 
 # Bir klasoru kopyalar ve DOGRULAR. Dogrulama: ayni robocopy komutu liste modunda (/L); kopyalanacak/uyusmayan/hatali dosya kalmamali.
-function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bool]$Bolum = $false) {
+function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bool]$Bolum = $false, [string[]]$Dosyalar = @()) {
     New-Item -ItemType Directory -Force -Path $Hedef | Out-Null
     $ek = @()
+    $df = @()
+    if ($Dosyalar.Count -gt 0) { $df = $Dosyalar; $ek = @("/LEV:1") }
     if ($Bolum) { $ek = @("/XD", "System Volume Information", '$RECYCLE.BIN', "/XF", "pagefile.sys", "hiberfil.sys", "swapfile.sys") }
-    & robocopy.exe $Kaynak $Hedef /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /NJS "/LOG+:$LogYolu" @ek | Out-Null
+    & robocopy.exe $Kaynak $Hedef $df /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /NJS "/LOG+:$LogYolu" @ek | Out-Null
     $kod = $LASTEXITCODE
     if ($kod -ge 8) { return $false }
-    & robocopy.exe $Kaynak $Hedef /E /XJ /L /R:0 /W:0 /NP /NFL /NDL /NJH /NJS @ek | Out-Null
+    & robocopy.exe $Kaynak $Hedef $df /E /XJ /L /R:0 /W:0 /NP /NFL /NDL /NJH /NJS @ek | Out-Null
     $kod2 = $LASTEXITCODE
     return (($kod2 -band 29) -eq 0)
 }
 
-# Donus: "YOK" (yedeksiz devam), "TAMAM" (yedek alindi ve dogrulandi), "IPTAL" (geri/hata; kurulum baslamaz)
-function Invoke-YedekMenusu {
+# Yedek hedefi secimi. $Tur: "Harici" (USB / harici disk) veya "Dahili" (bilgisayardaki 2. fiziksel ic disk). Donus: hedef nesnesi veya $null (geri / hata).
+function Select-YedekHedef([string]$Tur, $Digerler) {
+    $hepsi = @(Get-HariciHedefler)
+    $liste = @($hepsi | Where-Object { ($Tur -eq "Dahili" -and $_.Tur -eq "Dahili") -or ($Tur -eq "Harici" -and $_.Tur -eq "USB/Harici") })
+    if ($Tur -eq "Dahili") { $baslik = "BILGISAYARDAKI IKINCI DISK (IC HDD / SSD)" } else { $baslik = "HARICI DISK / USB BELLEK" }
+    Write-Host "`n--- $baslik ---" -ForegroundColor Cyan
+    if ($liste.Count -eq 0) { Write-Host "   Uygun bir disk bulunamadi. Diski takip tekrar deneyebilirsiniz." -ForegroundColor Yellow }
+    for ($i = 0; $i -lt $liste.Count; $i++) {
+        $h = $liste[$i]
+        Write-Host ("   {0} - {1}:  {2}  [{3}]  bos alan {4} GB  ({5})" -f ($i + 1), $h.Harf, $h.Etiket, $h.FS, [math]::Round($h.BosBayt / 1GB, 1), $h.Disk) -ForegroundColor White
+    }
+    $sec = (Read-Host "Hedef numarasi (listede yoksa surucu harfi, orn: E | 0 = Geri | 99 = Ana Menu)").Trim().TrimEnd(":").ToUpper()
+    if ($sec -eq "99") { $script:Ana99 = $true; return $null }
+    if ($sec -eq "0" -or $sec -eq "") { return $null }
+    $secilen = $null
+    if ($sec -match '^\d+$') {
+        $n = [int]$sec
+        if ($n -ge 1 -and $n -le $liste.Count) { $secilen = $liste[$n - 1] }
+    } elseif ($sec -match '^[A-Z]$') {
+        $secilen = @($hepsi | Where-Object { $_.Harf -eq $sec }) | Select-Object -First 1
+        if (-not $secilen) {
+            $sysHarf = $env:SystemDrive.TrimEnd(":").ToUpper()
+            if ($sec -eq $sysHarf) { Write-Host "[HATA] Sistem surucusu bu menuden hedef olarak secilemez (C: icin 2. secenegi kullanin)." -ForegroundColor Red; return $null }
+            $v = Get-Volume -DriveLetter $sec -ErrorAction SilentlyContinue
+            if (-not $v -or -not $v.FileSystem) { Write-Host "[HATA] $sec`: surucusu bulunamadi." -ForegroundColor Red; return $null }
+            Write-Host "UYARI: $sec`: listedeki uygun disklerde yok. Yedek sadece kopyalanir, bu surucu silinmez." -ForegroundColor Yellow
+            $secilen = [pscustomobject]@{ Harf = $sec; Etiket = [string]$v.FileSystemLabel; FS = [string]$v.FileSystem; BosBayt = [int64]$v.SizeRemaining; Disk = "(elle girildi)"; Tur = "Elle" }
+        }
+    }
+    if (-not $secilen) { Write-Host "Gecersiz secim." -ForegroundColor Red; return $null }
+    if (@($Digerler | Where-Object { $_.Harf -eq $secilen.Harf }).Count -gt 0) {
+        Write-Host "[HATA] $($secilen.Harf): sistem diskindeki bir bolum. Yedek, ayri bir diske alinmalidir (bolumler ileride birlestirilirse yedek de silinirdi)." -ForegroundColor Red
+        return $null
+    }
+    return $secilen
+}
+
+# Buyuk klasorleri atlayarak yedegi hedefe sigdirir. KORUNAN (asla atlanmaz): Masaustu, Belgeler, Resimler, Chrome yer imleri.
+# Atlanabilir: Videolar, Muzik, Indirilenler, D:/E: bolumleri. En buyuk olan once atlanir. Donus: @{ Kalan; Atlanan; Toplam } veya $null
+function Select-AtlananKlasorler($Kaynaklar, [int64]$Bos, [int64]$Pay) {
+    $adaylar = @($Kaynaklar | Where-Object { -not ($_.Klasor -eq "Desktop" -or $_.Klasor -eq "Documents" -or $_.Klasor -eq "Pictures" -or $_.Dosyalar) } | Sort-Object { [int64]$_.Boyut } -Descending)
+    $kalan = New-Object System.Collections.ArrayList
+    foreach ($k in $Kaynaklar) { [void]$kalan.Add($k) }
+    $toplam = [int64]0
+    foreach ($k in $Kaynaklar) { $toplam += [int64]$k.Boyut }
+    $atlanan = New-Object System.Collections.ArrayList
+    foreach ($a in $adaylar) {
+        if (([int64]($toplam * 1.05) + $Pay) -le $Bos) { break }
+        [void]$atlanan.Add($a)
+        [void]$kalan.Remove($a)
+        $toplam -= [int64]$a.Boyut
+    }
+    if (([int64]($toplam * 1.05) + $Pay) -gt $Bos) {
+        Write-Host "[HATA] Buyuk klasorler atlansa bile (Masaustu, Belgeler, Resimler, yer imleri) bu hedefe sigmiyor. Baska bir hedef secin." -ForegroundColor Red
+        return $null
+    }
+    return @{ Kalan = @($kalan); Atlanan = @($atlanan); Toplam = $toplam }
+}
+
+# Yedekleme menusunun ic fonksiyonu.
+# Donus: "YOK" (yedeksiz devam), "TAMAM" (yedek alindi ve dogrulandi), "GERI" (0), "TEKRAR" (hata/vazgecme: menu yeniden gosterilir)
+function Invoke-YedekSecimi {
     $script:YedekYolu = ""
-    Write-Host "`n--- YEDEKLEME (FORMATTAN ONCE) ---" -ForegroundColor Yellow
-    Write-Host " 1 - Yedeksiz devam    (tum dosyalar KALICI silinir)" -ForegroundColor White
-    Write-Host " 2 - Yedek al: C: icinde  (C:\FRKOMER_Yedek klasorune, kurulumdan sonra da kalir)" -ForegroundColor White
-    Write-Host " 3 - Yedek al: harici disk / USB bellek  (once yedek, sonra format)" -ForegroundColor White
+    $script:YedekAtlanan = @()
+    Write-Host "`n--- YEDEKLEME SECENEKLERI (FORMAT ONCESI) ---" -ForegroundColor Yellow
+    Write-Host " 1 - Yedeksiz devam et                    (tum dosyalar kalici olarak silinir)" -ForegroundColor White
+    Write-Host " 2 - C: surucusune yedekle                (C:\FRKOMER_Yedek klasorune)" -ForegroundColor White
+    Write-Host " 3 - Harici diske / USB bellege yedekle" -ForegroundColor White
+    Write-Host " 4 - Bilgisayardaki ikinci diske yedekle  (ic HDD / SSD)" -ForegroundColor White
     Write-Host " 0 - Geri" -ForegroundColor Red
     Write-Host " 99 - Ana Menu (Main Menu)" -ForegroundColor Red
-    $y = (Read-Host "Yedek secimi (1-3 / 0)").Trim()
-    if ($y -eq "99") { $script:Ana99 = $true; return "IPTAL" }
-    if ($y -eq "0") { return "IPTAL" }
+    $y = (Read-Host "Seciminiz (1-4 / 0)").Trim()
+    if ($y -eq "99") { $script:Ana99 = $true; return "TEKRAR" }
+    if ($y -eq "0") { return "GERI" }
     if ($y -eq "1") { return "YOK" }
-    if ($y -ne "2" -and $y -ne "3") { Write-Host "Gecersiz secim." -ForegroundColor Red; return "IPTAL" }
+    if ($y -ne "2" -and $y -ne "3" -and $y -ne "4") { Write-Host "Gecersiz secim." -ForegroundColor Red; return "TEKRAR" }
 
     $kaynaklar = @(Get-YedekKaynaklari)
     if ($kaynaklar.Count -eq 0) {
-        Write-Host "Yedeklenecek Masaustu/Belgeler/Indirilenler klasoru bulunamadi." -ForegroundColor Yellow
+        Write-Host "Yedeklenecek Masaustu/Belgeler/Indirilenler vb. klasor bulunamadi." -ForegroundColor Yellow
         $o = Read-Host "Yedeksiz devam edilsin mi? (E/H)"
         if ($o -eq "E" -or $o -eq "e") { return "YOK" }
-        return "IPTAL"
+        return "TEKRAR"
     }
     $digerler = @(Get-DigerBolumler)
     foreach ($d in $digerler) {
@@ -906,119 +990,146 @@ function Invoke-YedekMenusu {
         }
     }
     Write-Host "`nYedeklenecek klasorler hesaplaniyor (biraz surebilir)..." -ForegroundColor Cyan
-    $toplam = [int64]0
+    $tumToplam = [int64]0
     foreach ($k in $kaynaklar) {
-        if ($k.Bolum) { $b = [int64]$k.Boyut } else { $b = Get-KlasorBoyut $k.Yol }
-        $toplam += $b
+        if ($null -ne $k.Boyut) { $b = [int64]$k.Boyut } else { $b = Get-KlasorBoyut $k.Yol }
+        $k | Add-Member -NotePropertyName Boyut -NotePropertyValue $b -Force
+        $tumToplam += $b
         Write-Host ("   {0} \ {1} : {2} GB" -f $k.Kullanici, $k.Klasor, [math]::Round($b / 1GB, 2)) -ForegroundColor White
     }
-    Write-Host ("   TOPLAM: {0} GB" -f [math]::Round($toplam / 1GB, 2)) -ForegroundColor Green
+    Write-Host ("   TOPLAM: {0} GB" -f [math]::Round($tumToplam / 1GB, 2)) -ForegroundColor Green
 
     $zaman = Get-Date -Format "yyyyMMdd_HHmm"
+    $hedefTur = "C"
+    if ($y -eq "3") { $hedefTur = "Harici" } elseif ($y -eq "4") { $hedefTur = "Dahili" }
+    $secilen = $null
     $kok = ""
-    if ($y -eq "2") {
-        $bos = [int64](Get-PSDrive C).Free
-        $gerekli = $toplam + [int64](40GB)
-        if ($bos -lt $gerekli) {
-            Write-Host ("[UYARI] C: icinde yedek icin yer yetmiyor. Bos: {0} GB, gereken (yedek + kurulum payi 40 GB): {1} GB." -f [math]::Round($bos / 1GB, 1), [math]::Round($gerekli / 1GB, 1)) -ForegroundColor Yellow
-            $yon = (Read-Host "Yedek harici diske / USB bellege yonlendirilsin mi? (E/H)").Trim()
-            if ($yon -eq "E" -or $yon -eq "e") { $y = "3" } else { return "IPTAL" }
-        } else {
+    $aktif = @()
+    $toplam = [int64]0
+    $gerekli = [int64]0
+    $pay = [int64]0
+
+    while ($true) {
+        $aktif = @($kaynaklar)
+        $toplam = $tumToplam
+        $script:YedekAtlanan = @()
+        if ($hedefTur -eq "C") {
+            $bos = [int64](Get-PSDrive C).Free
+            $pay = [int64](40GB)
+            $secilen = $null
             $kok = "C:\FRKOMER_Yedek\$zaman"
+        } else {
+            $secilen = Select-YedekHedef $hedefTur $digerler
+            if (-not $secilen) { return "TEKRAR" }
+            $bos = [int64]$secilen.BosBayt
+            $pay = [int64](200MB)
+            $kok = "$($secilen.Harf):\FRKOMER_Yedek_$($env:COMPUTERNAME)_$zaman"
         }
+        $gerekli = [int64]($toplam * 1.05) + $pay
+        if ($bos -ge $gerekli) { break }
+
+        Write-Host "`n--- HEDEFTE YETERLI ALAN BULUNAMADI ---" -ForegroundColor Yellow
+        Write-Host ("   Yedeklenecek veri   : {0} GB" -f [math]::Round($toplam / 1GB, 1)) -ForegroundColor White
+        Write-Host ("   Hedefte bos alan    : {0} GB" -f [math]::Round($bos / 1GB, 1)) -ForegroundColor White
+        Write-Host "`nLutfen bir yontem secin:" -ForegroundColor Cyan
+        Write-Host " 1 - Buyuk klasorleri atlayarak yedekle" -ForegroundColor White
+        Write-Host " 2 - Harici diske / USB bellege yonlendir" -ForegroundColor White
+        Write-Host " 3 - Bilgisayardaki ikinci diske yonlendir" -ForegroundColor White
+        Write-Host " 0 - Geri" -ForegroundColor Red
+        Write-Host " 99 - Ana Menu (Main Menu)" -ForegroundColor Red
+        $s2 = (Read-Host "Seciminiz (1-3 / 0)").Trim()
+        if ($s2 -eq "99") { $script:Ana99 = $true; return "TEKRAR" }
+        if ($s2 -eq "0") { return "TEKRAR" }
+        if ($s2 -eq "2") { $hedefTur = "Harici"; continue }
+        if ($s2 -eq "3") { $hedefTur = "Dahili"; continue }
+        if ($s2 -ne "1") { Write-Host "Gecersiz secim." -ForegroundColor Red; continue }
+
+        $sonuc = Select-AtlananKlasorler $kaynaklar $bos $pay
+        if (-not $sonuc) { continue }
+        Write-Host "`nSu klasorler YEDEKLENMEYECEK (atlanacak):" -ForegroundColor Yellow
+        foreach ($a in $sonuc.Atlanan) { Write-Host ("   - {0} \ {1}  ({2} GB)" -f $a.Kullanici, $a.Klasor, [math]::Round([int64]$a.Boyut / 1GB, 1)) -ForegroundColor Yellow }
+        Write-Host "Atlanan klasorlerdeki dosyalar format sonrasi GERI GETIRILEMEZ." -ForegroundColor Red
+        $o = (Read-Host "Bu klasorler atlanarak devam edilsin mi? (E/H)").Trim()
+        if ($o -ne "E" -and $o -ne "e") { continue }
+        $aktif = @($sonuc.Kalan)
+        $toplam = [int64]$sonuc.Toplam
+        $script:YedekAtlanan = @($sonuc.Atlanan | ForEach-Object { "$($_.Kullanici) \ $($_.Klasor)" })
+        $gerekli = [int64]($toplam * 1.05) + $pay
+        break
     }
-    if ($y -eq "3") {
-        $hedefler = @(Get-HariciHedefler)
-        Write-Host "`n--- TAKILI HARICI DISKLER / USB ---" -ForegroundColor Cyan
-        if ($hedefler.Count -eq 0) { Write-Host "   (USB olarak algilanan disk yok)" -ForegroundColor Yellow }
-        for ($i = 0; $i -lt $hedefler.Count; $i++) {
-            $h = $hedefler[$i]
-            Write-Host ("   {0} - {1}:  {2}  [{3}]  bos {4} GB  ({5})" -f ($i + 1), $h.Harf, $h.Etiket, $h.FS, [math]::Round($h.BosBayt / 1GB, 1), $h.Disk) -ForegroundColor White
+
+    if ($secilen -and $secilen.FS -eq "FAT32") {
+        $buyuk = $null
+        foreach ($k in $aktif) {
+            if ($k.Dosyalar) { continue }
+            $buyuk = Get-ChildItem -LiteralPath $k.Yol -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length -ge 4GB } | Select-Object -First 1
+            if ($buyuk) { break }
         }
-        $sec = (Read-Host "Hedef numarasi (listede yoksa surucu harfini yazin, orn: E | 0 geri | 99 ana menu)").Trim().TrimEnd(":").ToUpper()
-        if ($sec -eq "99") { $script:Ana99 = $true; return "IPTAL" }
-        if ($sec -eq "0" -or $sec -eq "") { return "IPTAL" }
-        $secilen = $null
-        if ($sec -match '^\d+$') {
-            $n = [int]$sec
-            if ($n -ge 1 -and $n -le $hedefler.Count) { $secilen = $hedefler[$n - 1] }
-        } elseif ($sec -match '^[A-Z]$') {
-            $sysHarf = $env:SystemDrive.TrimEnd(":").ToUpper()
-            if ($sec -eq $sysHarf) { Write-Host "[HATA] Sistem surucusu yedek hedefi olamaz." -ForegroundColor Red; return "IPTAL" }
-            $v = Get-Volume -DriveLetter $sec -ErrorAction SilentlyContinue
-            if (-not $v -or -not $v.FileSystem) { Write-Host "[HATA] $sec`: surucusu bulunamadi." -ForegroundColor Red; return "IPTAL" }
-            Write-Host "UYARI: $sec`: USB olarak algilanmadi (ic disk/bolum olabilir). Yedek sadece kopyalanir, bu surucu silinmez." -ForegroundColor Yellow
-            $secilen = [pscustomobject]@{ Harf = $sec; Etiket = [string]$v.FileSystemLabel; FS = [string]$v.FileSystem; BosBayt = [int64]$v.SizeRemaining; Disk = "(elle girildi)" }
-        }
-        if (-not $secilen) { Write-Host "Gecersiz secim." -ForegroundColor Red; return "IPTAL" }
-        if (@($digerler | Where-Object { $_.Harf -eq $secilen.Harf }).Count -gt 0) {
-            Write-Host "[HATA] $($secilen.Harf): sistem diskindeki bir bolum; yedek ayri bir harici diske alinmali (bolumler ileride birlestirilirse yedek de silinirdi)." -ForegroundColor Red
-            return "IPTAL"
-        }
-        $gerekli = [int64]($toplam * 1.05) + [int64](200MB)
-        if ($secilen.BosBayt -lt $gerekli) {
-            Write-Host ("[HATA] Hedefte yer yetmiyor. Bos: {0} GB, gereken: {1} GB." -f [math]::Round($secilen.BosBayt / 1GB, 1), [math]::Round($gerekli / 1GB, 1)) -ForegroundColor Red
-            return "IPTAL"
-        }
-        if ($secilen.FS -eq "FAT32") {
-            $buyuk = $null
-            foreach ($k in $kaynaklar) {
-                $buyuk = Get-ChildItem -LiteralPath $k.Yol -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length -ge 4GB } | Select-Object -First 1
-                if ($buyuk) { break }
-            }
-            if ($buyuk) {
-                Write-Host "`n[UYARI] $($secilen.Harf): FAT32 bicimli, 4 GB'tan buyuk dosya sigmaz (ornek: $($buyuk.Name))." -ForegroundColor Yellow
-                Write-Host "Cozum: $($secilen.Harf): NTFS'ye DONUSTURULUR. Icindeki dosyalar SILINMEZ (bicimlendirme degil, donusturme)." -ForegroundColor Yellow
-                Write-Host "Not: NTFS bellek TV/yazici/kamera gibi cihazlarda okunmayabilir; Windows'ta sorunsuzdur." -ForegroundColor DarkYellow
-                $don = (Read-Host "$($secilen.Harf): NTFS'ye donusturulsun mu? (E/H)").Trim()
-                if ($don -ne "E" -and $don -ne "e") { Write-Host "Donusturme istenmedi; yedek alinmadi, hicbir sey silinmedi." -ForegroundColor Yellow; return "IPTAL" }
-                Write-Host "Donusturuluyor (bellegi cikarmayin)..." -ForegroundColor Cyan
-                try { ($secilen.Etiket | & convert.com "$($secilen.Harf):" /fs:ntfs /x) | Out-Null } catch {}
-                $vy = Get-Volume -DriveLetter $secilen.Harf -ErrorAction SilentlyContinue
-                if ($vy -and $vy.FileSystem -eq "NTFS") {
-                    Write-Host "[TAMAM] $($secilen.Harf): artik NTFS." -ForegroundColor Green
-                    $secilen.FS = "NTFS"
-                    $secilen.BosBayt = [int64]$vy.SizeRemaining
-                    if ($secilen.BosBayt -lt $gerekli) { Write-Host "[HATA] Donusturme sonrasi yer yetmiyor." -ForegroundColor Red; return "IPTAL" }
-                } else {
-                    Write-Host "[HATA] Donusturulemedi. Baska bir disk/USB secin ya da bellegin icini bos NTFS/exFAT bir diske tasiyin. Hicbir sey silinmedi." -ForegroundColor Red
-                    return "IPTAL"
-                }
+        if ($buyuk) {
+            Write-Host "`n[UYARI] $($secilen.Harf): FAT32 bicimli, 4 GB'tan buyuk dosya sigmaz (ornek: $($buyuk.Name))." -ForegroundColor Yellow
+            Write-Host "Cozum: $($secilen.Harf): NTFS'ye DONUSTURULUR. Icindeki dosyalar SILINMEZ (bicimlendirme degil, donusturme)." -ForegroundColor Yellow
+            Write-Host "Not: NTFS bellek TV/yazici/kamera gibi cihazlarda okunmayabilir; Windows'ta sorunsuzdur." -ForegroundColor DarkYellow
+            $don = (Read-Host "$($secilen.Harf): NTFS'ye donusturulsun mu? (E/H)").Trim()
+            if ($don -ne "E" -and $don -ne "e") { Write-Host "Donusturme istenmedi; yedek alinmadi, hicbir sey silinmedi." -ForegroundColor Yellow; return "TEKRAR" }
+            Write-Host "Donusturuluyor (bellegi cikarmayin)..." -ForegroundColor Cyan
+            try { ($secilen.Etiket | & convert.com "$($secilen.Harf):" /fs:ntfs /x) | Out-Null } catch {}
+            $vy = Get-Volume -DriveLetter $secilen.Harf -ErrorAction SilentlyContinue
+            if ($vy -and $vy.FileSystem -eq "NTFS") {
+                Write-Host "[TAMAM] $($secilen.Harf): artik NTFS." -ForegroundColor Green
+                $secilen.FS = "NTFS"
+                $secilen.BosBayt = [int64]$vy.SizeRemaining
+                if ($secilen.BosBayt -lt $gerekli) { Write-Host "[HATA] Donusturme sonrasi yer yetmiyor." -ForegroundColor Red; return "TEKRAR" }
+            } else {
+                Write-Host "[HATA] Donusturulemedi. Baska bir disk secebilirsiniz. Hicbir sey silinmedi." -ForegroundColor Red
+                return "TEKRAR"
             }
         }
-        $kok = "$($secilen.Harf):\FRKOMER_Yedek_$($env:COMPUTERNAME)_$zaman"
     }
 
     $onay = Read-Host "`nYedekleme baslasin mi? Hedef: $kok  (E/H)"
-    if ($onay -ne "E" -and $onay -ne "e") { return "IPTAL" }
+    if ($onay -ne "E" -and $onay -ne "e") { return "TEKRAR" }
 
     New-Item -ItemType Directory -Force -Path $kok | Out-Null
     $log = Join-Path $kok "robocopy.log"
     $hepsiTamam = $true
-    foreach ($k in $kaynaklar) {
+    foreach ($k in $aktif) {
         $hedef = Join-Path $kok ($k.Kullanici + "\" + $k.Klasor)
         Write-Host "Kopyalaniyor ve dogrulaniyor: $($k.Kullanici) \ $($k.Klasor) ..." -ForegroundColor Cyan
-        if (Copy-YedekKlasor -Kaynak $k.Yol -Hedef $hedef -LogYolu $log -Bolum ([bool]$k.Bolum)) {
+        if (Copy-YedekKlasor -Kaynak $k.Yol -Hedef $hedef -LogYolu $log -Bolum ([bool]$k.Bolum) -Dosyalar @($k.Dosyalar | Where-Object { $_ })) {
             Write-Host "   TAMAM" -ForegroundColor Green
         } else {
             Write-Host "   [HATA] Kopyalama/dogrulama basarisiz: $($k.Yol)" -ForegroundColor Red
             $hepsiTamam = $false
         }
     }
-    $sonuc = "BASARISIZ"
-    if ($hepsiTamam) { $sonuc = "TAMAM" }
+    $sonuc2 = "BASARISIZ"
+    if ($hepsiTamam) { $sonuc2 = "TAMAM" }
     try {
-        $bilgi = @("FRKOMER yedek bilgisi", "Tarih: $(Get-Date -Format 's')", "Bilgisayar: $env:COMPUTERNAME", "Sonuc: $sonuc", "Toplam boyut: $([math]::Round($toplam / 1GB, 2)) GB", "Kaynaklar:") + ($kaynaklar | ForEach-Object { "  " + $_.Yol })
+        $bilgi = @("FRKOMER yedek bilgisi", "Tarih: $(Get-Date -Format 's')", "Bilgisayar: $env:COMPUTERNAME", "Sonuc: $sonuc2", "Toplam boyut: $([math]::Round($toplam / 1GB, 2)) GB", "Kaynaklar:") + ($aktif | ForEach-Object { "  " + $_.Yol })
+        if (@($script:YedekAtlanan).Count -gt 0) { $bilgi += "ATLANAN (YEDEKLENMEYEN) klasorler:"; $bilgi += ($script:YedekAtlanan | ForEach-Object { "  " + $_ }) }
         Set-Content -Path (Join-Path $kok "YEDEK_BILGISI.txt") -Value $bilgi
     } catch {}
     if (-not $hepsiTamam) {
         Write-Host "`n[HATA] Yedek DOGRULANAMADI. Kurulum BASLATILMADI, hicbir sey silinmedi." -ForegroundColor Red
         Write-Host "Acik programlari (Word, Excel, tarayici) kapatip tekrar deneyin. Ayrintilar: $log" -ForegroundColor Yellow
-        return "IPTAL"
+        Write-Host "Yedekleme menusunden baska bir hedef secebilir ya da yedeksiz devam edebilirsiniz." -ForegroundColor Yellow
+        return "TEKRAR"
     }
     $script:YedekYolu = $kok
     Write-Host "`n[TAMAM] Yedek alindi ve dogrulandi: $kok" -ForegroundColor Green
     return "TAMAM"
+}
+
+# Donus: "YOK" (yedeksiz devam), "TAMAM" (yedek alindi ve dogrulandi), "IPTAL" (geri / ana menu).
+# Hata ya da vazgecme olursa menu yeniden gosterilir: ya yedek alinir, ya musteri istemezse "Yedeksiz devam et" secilir.
+function Invoke-YedekMenusu {
+    while ($true) {
+        $r = Invoke-YedekSecimi
+        if ($script:Ana99) { return "IPTAL" }
+        if ($r -eq "GERI") { return "IPTAL" }
+        if ($r -eq "TEKRAR") { Write-Host "`nYedekleme menusune donuluyor..." -ForegroundColor DarkYellow; Start-Sleep -Seconds 1; continue }
+        return $r
+    }
 }
 
 # ----------------------------- ANA MENU -----------------------------
@@ -1121,6 +1232,10 @@ while ($true) {
                 Write-Host "`n!!! DIKKAT !!!" -ForegroundColor Red
                 if ($yedekSonuc -eq "TAMAM") { Write-Host "Yedek alindi ve dogrulandi: $($script:YedekYolu)" -ForegroundColor Green }
                 else { Write-Host "YEDEK ALINMADI: C: uzerindeki tum dosyalar kalici olarak silinecek." -ForegroundColor Red }
+                if ($yedekSonuc -eq "TAMAM" -and @($script:YedekAtlanan).Count -gt 0) {
+                    Write-Host "UYARI: Su klasorler YEDEKLENMEDI ve silinecek:" -ForegroundColor Red
+                    foreach ($atl in $script:YedekAtlanan) { Write-Host "   - $atl" -ForegroundColor Red }
+                }
                 Write-Host "Bu islem mevcut Windows'un yerine TEMIZ KURULUM baslatir. Kisisel dosyalarinizi once yedekleyin." -ForegroundColor Red
                 Write-Host "Kurulum basladiktan sonra bilgisayar kendiliginden yeniden baslar." -ForegroundColor Red
                 $onay = Read-Host "Devam icin FORMAT yazin (Iptal: Enter)"
