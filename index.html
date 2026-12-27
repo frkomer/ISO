@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 2)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 3)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 3: yedek kopyalanirken ilerleme cubugu eklendi (klasor yuzdesi, toplam yuzde, GB, hiz, kalan sure); kopyalama arka planda calisir, hedef klasorun boyutu olculerek yuzde hesaplanir.
   - v1.3 rev. 2: yedege C: surucusunun kokundeki kullanici klasorleri de eklendi (C:\Oyunlar gibi; Windows/Program Files/Users vb. sistem klasorleri haric). Formattan once listelenir, E (hepsi) / S (tek tek sec) / H (hicbiri) sorulur.
   - v1.3 rev. 1: NTFS donusturme duzeltildi: araci "convert.com" yerine System32\convert.exe olarak cagirir (eskisi hic calismiyordu, hata yutuluyordu); /nosecurity eklendi (donusen USB'ye her kullanici erisir); hata olursa convert'in son satirlari ekranda gosterilir.
   - v1.2 rev. 9: yedek menusu yeniden duzenlendi (1 Yedeksiz / 2 C: / 3 Harici-USB / 4 Ikinci ic disk); yedek basarisiz olursa menu tekrar gelir; hedefte yer yoksa alt menu (buyuk klasorleri atla / harici / ikinci disk).
@@ -884,16 +885,42 @@ function Get-HariciHedefler {
     return $liste
 }
 
-# Bir klasoru kopyalar ve DOGRULAR. Dogrulama: ayni robocopy komutu liste modunda (/L); kopyalanacak/uyusmayan/hatali dosya kalmamali.
-function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bool]$Bolum = $false, [string[]]$Dosyalar = @()) {
+# Bir klasoru kopyalar ve DOGRULAR. Kopyalama arka planda (job) calisir; ana ekranda hedef klasorun boyutu olculerek ilerleme gosterilir.
+# Dogrulama: ayni robocopy komutu liste modunda (/L); kopyalanacak/uyusmayan/hatali dosya kalmamali.
+function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bool]$Bolum = $false, [string[]]$Dosyalar = @(), [int64]$Beklenen = 0, [int64]$Onceki = 0, [int64]$Genel = 0) {
     New-Item -ItemType Directory -Force -Path $Hedef | Out-Null
     $ek = @()
     $df = @()
     if ($Dosyalar.Count -gt 0) { $df = $Dosyalar; $ek = @("/LEV:1") }
     if ($Bolum) { $ek = @("/XD", "System Volume Information", '$RECYCLE.BIN', "/XF", "pagefile.sys", "hiberfil.sys", "swapfile.sys") }
-    & robocopy.exe $Kaynak $Hedef $df /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /NJS "/LOG+:$LogYolu" @ek | Out-Null
-    $kod = $LASTEXITCODE
+    $argl = @($Kaynak, $Hedef) + $df + @("/E", "/XJ", "/COPY:DAT", "/DCOPY:DAT", "/R:1", "/W:1", "/NP", "/NFL", "/NDL", "/NJH", "/NJS", "/LOG+:$LogYolu") + $ek
+    $basla = Get-Date
+    $job = Start-Job -ScriptBlock { param($a) & robocopy.exe @a | Out-Null; $LASTEXITCODE } -ArgumentList (, $argl)
+    while ($job.State -eq "Running") {
+        Start-Sleep -Milliseconds 1500
+        if ($Beklenen -gt 0) {
+            $b = [int64](Get-KlasorBoyut $Hedef)
+            if ($b -gt $Beklenen) { $b = $Beklenen }
+            $yK = [int][math]::Min(99, [math]::Floor(100 * $b / $Beklenen))
+            $yG = $yK
+            if ($Genel -gt 0) { $yG = [int][math]::Min(99, [math]::Floor(100 * ($Onceki + $b) / $Genel)) }
+            $sn = [math]::Max(1, ((Get-Date) - $basla).TotalSeconds)
+            $hiz = ($b / 1MB) / $sn
+            $kalan = ""
+            if ($hiz -gt 0.5 -and $Genel -gt 0) { $kalan = "  kalan ~{0} dk" -f [math]::Max(1, [math]::Ceiling((($Genel - $Onceki - $b) / 1MB) / $hiz / 60)) }
+            $durum = "Klasor %{0}  |  Toplam %{1}  |  {2} / {3} GB  |  {4} MB/sn{5}" -f $yK, $yG, [math]::Round($b / 1GB, 2), [math]::Round($Beklenen / 1GB, 2), [math]::Round($hiz, 0), $kalan
+            Write-Progress -Activity "FRKOMER yedekleme: $Kaynak" -Status $durum -PercentComplete $yG
+        } else {
+            Write-Progress -Activity "FRKOMER yedekleme: $Kaynak" -Status "Kopyalaniyor..." -PercentComplete 0
+        }
+    }
+    $cikti = @(Receive-Job -Job $job -Wait)
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    Write-Progress -Activity "FRKOMER yedekleme" -Completed
+    if ($cikti.Count -eq 0) { return $false }
+    $kod = [int]($cikti | Select-Object -Last 1)
     if ($kod -ge 8) { return $false }
+    Write-Host "   Dogrulaniyor..." -ForegroundColor DarkGray
     & robocopy.exe $Kaynak $Hedef $df /E /XJ /L /R:0 /W:0 /NP /NFL /NDL /NJH /NJS @ek | Out-Null
     $kod2 = $LASTEXITCODE
     return (($kod2 -band 29) -eq 0)
@@ -1135,10 +1162,14 @@ function Invoke-YedekSecimi {
     New-Item -ItemType Directory -Force -Path $kok | Out-Null
     $log = Join-Path $kok "robocopy.log"
     $hepsiTamam = $true
+    $biten = [int64]0
     foreach ($k in $aktif) {
         $hedef = Join-Path $kok ($k.Kullanici + "\" + $k.Klasor)
         Write-Host "Kopyalaniyor ve dogrulaniyor: $($k.Kullanici) \ $($k.Klasor) ..." -ForegroundColor Cyan
-        if (Copy-YedekKlasor -Kaynak $k.Yol -Hedef $hedef -LogYolu $log -Bolum ([bool]$k.Bolum) -Dosyalar @($k.Dosyalar | Where-Object { $_ })) {
+        $kb = [int64]0
+        if ($null -ne $k.Boyut) { $kb = [int64]$k.Boyut }
+        if (Copy-YedekKlasor -Kaynak $k.Yol -Hedef $hedef -LogYolu $log -Bolum ([bool]$k.Bolum) -Dosyalar @($k.Dosyalar | Where-Object { $_ }) -Beklenen $kb -Onceki $biten -Genel $toplam) {
+            $biten += $kb
             Write-Host "   TAMAM" -ForegroundColor Green
         } else {
             Write-Host "   [HATA] Kopyalama/dogrulama basarisiz: $($k.Yol)" -ForegroundColor Red
