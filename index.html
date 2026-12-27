@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 3)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 4)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 4: ilerleme gostergesi Write-Progress yerine ayni satirda guncellenen yazi oldu (betigin basindaki ProgressPreference=SilentlyContinue Write-Progress'i gizliyordu).
   - v1.3 rev. 3: yedek kopyalanirken ilerleme cubugu eklendi (klasor yuzdesi, toplam yuzde, GB, hiz, kalan sure); kopyalama arka planda calisir, hedef klasorun boyutu olculerek yuzde hesaplanir.
   - v1.3 rev. 2: yedege C: surucusunun kokundeki kullanici klasorleri de eklendi (C:\Oyunlar gibi; Windows/Program Files/Users vb. sistem klasorleri haric). Formattan once listelenir, E (hepsi) / S (tek tek sec) / H (hicbiri) sorulur.
   - v1.3 rev. 1: NTFS donusturme duzeltildi: araci "convert.com" yerine System32\convert.exe olarak cagirir (eskisi hic calismiyordu, hata yutuluyordu); /nosecurity eklendi (donusen USB'ye her kullanici erisir); hata olursa convert'in son satirlari ekranda gosterilir.
@@ -907,16 +908,16 @@ function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bo
             $sn = [math]::Max(1, ((Get-Date) - $basla).TotalSeconds)
             $hiz = ($b / 1MB) / $sn
             $kalan = ""
-            if ($hiz -gt 0.5 -and $Genel -gt 0) { $kalan = "  kalan ~{0} dk" -f [math]::Max(1, [math]::Ceiling((($Genel - $Onceki - $b) / 1MB) / $hiz / 60)) }
-            $durum = "Klasor %{0}  |  Toplam %{1}  |  {2} / {3} GB  |  {4} MB/sn{5}" -f $yK, $yG, [math]::Round($b / 1GB, 2), [math]::Round($Beklenen / 1GB, 2), [math]::Round($hiz, 0), $kalan
-            Write-Progress -Activity "FRKOMER yedekleme: $Kaynak" -Status $durum -PercentComplete $yG
+            if ($hiz -gt 0.5 -and $Genel -gt 0) { $kalan = " | kalan ~{0} dk" -f [math]::Max(1, [math]::Ceiling((($Genel - $Onceki - $b) / 1MB) / $hiz / 60)) }
+            $durum = "   Kopyalaniyor: Klasor %{0} | Toplam %{1} | {2} / {3} GB | {4} MB/sn{5}" -f $yK, $yG, [math]::Round($b / 1GB, 2), [math]::Round($Beklenen / 1GB, 2), [math]::Round($hiz, 0), $kalan
+            [Console]::Write("`r" + $durum.PadRight(110))
         } else {
-            Write-Progress -Activity "FRKOMER yedekleme: $Kaynak" -Status "Kopyalaniyor..." -PercentComplete 0
+            [Console]::Write("`r" + "   Kopyalaniyor...".PadRight(110))
         }
     }
     $cikti = @(Receive-Job -Job $job -Wait)
     Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-    Write-Progress -Activity "FRKOMER yedekleme" -Completed
+    [Console]::Write("`r" + (" " * 110) + "`r")
     if ($cikti.Count -eq 0) { return $false }
     $kod = [int]($cikti | Select-Object -Last 1)
     if ($kod -ge 8) { return $false }
