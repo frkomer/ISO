@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 1)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 2)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 2: yedege C: surucusunun kokundeki kullanici klasorleri de eklendi (C:\Oyunlar gibi; Windows/Program Files/Users vb. sistem klasorleri haric). Formattan once listelenir, E (hepsi) / S (tek tek sec) / H (hicbiri) sorulur.
   - v1.3 rev. 1: NTFS donusturme duzeltildi: araci "convert.com" yerine System32\convert.exe olarak cagirir (eskisi hic calismiyordu, hata yutuluyordu); /nosecurity eklendi (donusen USB'ye her kullanici erisir); hata olursa convert'in son satirlari ekranda gosterilir.
   - v1.2 rev. 9: yedek menusu yeniden duzenlendi (1 Yedeksiz / 2 C: / 3 Harici-USB / 4 Ikinci ic disk); yedek basarisiz olursa menu tekrar gelir; hedefte yer yoksa alt menu (buyuk klasorleri atla / harici / ikinci disk).
   - v1.2 rev. 8: yedek hedefi olarak USB'nin yani sira bilgisayardaki 2. fiziksel ic HDD/SSD de listelenir (C: diski haric).
@@ -957,6 +958,19 @@ function Select-AtlananKlasorler($Kaynaklar, [int64]$Bos, [int64]$Pay) {
     return @{ Kalan = @($kalan); Atlanan = @($atlanan); Toplam = $toplam }
 }
 
+# Sistem diskinin kokundeki (C:\) kullanici klasorleri (C:\Oyunlar, C:\Projeler gibi). Windows / Program Files / Users vb. sistem klasorleri ve FRKOMER klasorleri haric.
+function Get-CKokKlasorleri {
+    $liste = New-Object System.Collections.ArrayList
+    $kok = $env:SystemDrive + "\"
+    $haric = '^(\$.*|Windows|Windows\.old|Program Files|Program Files \(x86\)|ProgramData|Users|Recovery|PerfLogs|System Volume Information|Documents and Settings|Config\.Msi|MSOCache|inetpub|Intel|AMD|NVIDIA|OneDriveTemp|FRKOMER.*)$'
+    foreach ($d in @(Get-ChildItem -LiteralPath $kok -Directory -ErrorAction SilentlyContinue)) {
+        if ($d.Name -match $haric) { continue }
+        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        [void]$liste.Add([pscustomobject]@{ Kullanici = "C_Kok"; Klasor = $d.Name; Yol = $d.FullName })
+    }
+    return $liste
+}
+
 # Yedekleme menusunun ic fonksiyonu.
 # Donus: "YOK" (yedeksiz devam), "TAMAM" (yedek alindi ve dogrulandi), "GERI" (0), "TEKRAR" (hata/vazgecme: menu yeniden gosterilir)
 function Invoke-YedekSecimi {
@@ -988,6 +1002,28 @@ function Invoke-YedekSecimi {
         $o = (Read-Host "$($d.Harf): bolumunun TUM icerigi de yedeklensin mi? (E/H)").Trim()
         if ($o -eq "E" -or $o -eq "e") {
             $kaynaklar += [pscustomobject]@{ Kullanici = "Bolum_$($d.Harf)"; Klasor = "Tum"; Yol = "$($d.Harf):\"; Bolum = $true; Boyut = $d.Kullanilan }
+        }
+    }
+    $ckok = @(Get-CKokKlasorleri)
+    if ($ckok.Count -gt 0) {
+        Write-Host "`nC: surucusunun kokunde (C:\) su klasorler bulundu (sistem klasorleri haric):" -ForegroundColor Yellow
+        foreach ($c in $ckok) {
+            $cb = [int64]0
+            try { $cb = [int64](Get-KlasorBoyut $c.Yol) } catch {}
+            $c | Add-Member -NotePropertyName Boyut -NotePropertyValue $cb -Force
+            Write-Host ("   C:\{0}  ({1} GB)" -f $c.Klasor, [math]::Round($cb / 1GB, 2)) -ForegroundColor White
+        }
+        $ckSec = ""
+        while ($ckSec -ne "E" -and $ckSec -ne "S" -and $ckSec -ne "H") {
+            $ckSec = (Read-Host "Bunlar da yedeklensin mi? (E = hepsi / S = tek tek sec / H = hicbiri)").Trim().ToUpperInvariant()
+        }
+        foreach ($c in $ckok) {
+            $al = ($ckSec -eq "E")
+            if ($ckSec -eq "S") {
+                $o = (Read-Host ("C:\{0} ({1} GB) yedeklensin mi? (E/H)" -f $c.Klasor, [math]::Round([int64]$c.Boyut / 1GB, 2))).Trim()
+                $al = ($o -eq "E" -or $o -eq "e")
+            }
+            if ($al) { $kaynaklar += $c }
         }
     }
     Write-Host "`nYedeklenecek klasorler hesaplaniyor (biraz surebilir)..." -ForegroundColor Cyan
