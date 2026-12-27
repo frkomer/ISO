@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.2 (rev. 9)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 1)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 1: NTFS donusturme duzeltildi: araci "convert.com" yerine System32\convert.exe olarak cagirir (eskisi hic calismiyordu, hata yutuluyordu); /nosecurity eklendi (donusen USB'ye her kullanici erisir); hata olursa convert'in son satirlari ekranda gosterilir.
   - v1.2 rev. 9: yedek menusu yeniden duzenlendi (1 Yedeksiz / 2 C: / 3 Harici-USB / 4 Ikinci ic disk); yedek basarisiz olursa menu tekrar gelir; hedefte yer yoksa alt menu (buyuk klasorleri atla / harici / ikinci disk).
   - v1.2 rev. 8: yedek hedefi olarak USB'nin yani sira bilgisayardaki 2. fiziksel ic HDD/SSD de listelenir (C: diski haric).
   - v1.2 rev. 7: yedege Resimler, Videolar, Muzik ve Chrome yer imleri (Bookmarks) eklendi.
@@ -1072,7 +1073,11 @@ function Invoke-YedekSecimi {
             $don = (Read-Host "$($secilen.Harf): NTFS'ye donusturulsun mu? (E/H)").Trim()
             if ($don -ne "E" -and $don -ne "e") { Write-Host "Donusturme istenmedi; yedek alinmadi, hicbir sey silinmedi." -ForegroundColor Yellow; return "TEKRAR" }
             Write-Host "Donusturuluyor (bellegi cikarmayin)..." -ForegroundColor Cyan
-            try { ($secilen.Etiket | & convert.com "$($secilen.Harf):" /fs:ntfs /x) | Out-Null } catch {}
+            $cExe = Join-Path $env:SystemRoot "System32\convert.exe"
+            $cCikti = ""
+            $eskiEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            try { $cCikti = ($secilen.Etiket | & $cExe "$($secilen.Harf):" /fs:ntfs /nosecurity /x 2>&1 | Out-String) } catch { $cCikti = $_.Exception.Message }
+            $ErrorActionPreference = $eskiEap
             $vy = Get-Volume -DriveLetter $secilen.Harf -ErrorAction SilentlyContinue
             if ($vy -and $vy.FileSystem -eq "NTFS") {
                 Write-Host "[TAMAM] $($secilen.Harf): artik NTFS." -ForegroundColor Green
@@ -1081,6 +1086,8 @@ function Invoke-YedekSecimi {
                 if ($secilen.BosBayt -lt $gerekli) { Write-Host "[HATA] Donusturme sonrasi yer yetmiyor." -ForegroundColor Red; return "TEKRAR" }
             } else {
                 Write-Host "[HATA] Donusturulemedi. Baska bir disk secebilirsiniz. Hicbir sey silinmedi." -ForegroundColor Red
+                $cSon = @(($cCikti -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 3)
+                foreach ($cs in $cSon) { Write-Host "  convert: $cs" -ForegroundColor DarkYellow }
                 return "TEKRAR"
             }
         }
