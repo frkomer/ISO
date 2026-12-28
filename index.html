@@ -1,7 +1,11 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 8)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 12)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 12: ISO kaynak menusu: 1 = hazir ISO (bilgisayar + USB tek listede taranir, USB'dekiler [USB] etiketiyle en ustte; bulunamazsa USB takip Enter ile yeniden tara), 2 = Indir Motor A (Fido), 3 = Indir Motor B (ESD/MCT katalogu). Indirme basarisizsa: tekrar dene / diger motor / resmi MCT. TEST motor sorusu kaldirildi.
+  - v1.3 rev. 11: A ve B ikisi de basarisiz olursa yedek menu: 1 tekrar dene, 2 resmi Microsoft Media Creation Tool'u indirip ac (imza kontrollu; ISO'yu o kaydeder, sonra 'Mevcut ISO' ile secilir), 0 vazgec.
+  - v1.3 rev. 10: Motor C (GitHub yedek ISO) KALDIRILDI (yasal risk: Microsoft ISO'sunu yeniden dagitmamak icin); yalniz A (Fido) ve B (Microsoft ESD/MCT katalogu) kaldi; ikisi de basarisiz olursa resmi Microsoft indirme sayfasi gosterilir. Kullanilmayan Telegram bildirim kodu kaldirildi. Bootable USB (secenek 4) dosya kopyalama da yuzde/hiz/kalan sure gosterir.
+  - v1.3 rev. 9: buyuk indirmelerde (Fido ISO, ESD, yedek parcalar) ilerleme satiri: yuzde, GB, MB/sn, kalan sure (curl arka planda calisir, dosya boyutu olculur; toplam boyut alinamazsa indirilen GB ve hiz gosterilir). DISM islemleri (ESD'den ISO uretme, USB icin bolme) kendi ilerleme yuzdesini canli gosterir. SHA1/SHA-256 dogrulama oncesi bilgi satiri.
   - v1.3 rev. 8: secenek 4 (Bootable USB) ISO yolu da otomatik arama + numarali liste kullanir (rev. 7'de atlanmisti).
   - v1.3 rev. 7: 'ISO dosya yolunu girin' yerine bilgisayardaki ISO dosyalari otomatik aranip numarali liste gosterilir (Indirilenler, Masaustu, Belgeler, diskler); numara secilir ya da yol elle yazilir; 0 = Geri, 99 = Ana Menu. Betik kapaninca $ErrorActionPreference ve $ProgressPreference eski degerine doner (irm|iex ile acilinca oturuma sizmiyordu).
   - v1.3 rev. 6: kucuk boyutlar KB/MB olarak gosterilir (Format-Boyut; '0 GB' yerine); yer yok mesaji veri/pay/gereken/bos alan satirlari + neden cumlesi; yedekteki Bolum_X\Tum klasorunun gizli+sistem ozelligi kaldirilir (musteri Gezgin'de gorur).
@@ -19,7 +23,7 @@
   - v1.2 rev. 3: secenek 3'te formattan once YEDEK menusu (yedeksiz / C:\FRKOMER_Yedek / harici disk-USB); yalniz kopyalar, dogrulanmadan format onayi sorulmaz.
   - v1.2 rev. 2: OEM anahtarli bilgisayarlarda SetupComplete atlanirsa ikinci tetik (Baslangic klasoru) + cift calisma kilidi, Fido hata metni gorunur, GPU: marka PC'de nvidia.com acilmaz + NVIDIA Kontrol Paneli, Windows.old bilgisi.
   - v1.2: 0 = bir ust menu, 99 = dogrudan ana menu (Control Center); ISO menusunde 0/99 ana menuye doner (pencereyi kapatmaz).
-  - Motorlar: A = Microsoft (Fido), B = Microsoft ESD (SHA1 dogrulamali), C = GitHub yedek (SHA-256 dogrulamali).
+  - Motorlar: A = Microsoft (Fido), B = Microsoft ESD / Media Creation Tool katalogu (SHA1 dogrulamali).
   - Secenek 3 (temiz kurulum) FORMAT yazdirmadan baslamaz. USB secenegi sadece listedeki USB diskleri kabul eder.
   - Dosya sadece ASCII icerir. ILK TESTI MUTLAKA SANAL MAKINEDE YAPIN.
 #>
@@ -45,7 +49,7 @@ $driverDir   = "C:\FRKOMER_Driver_Yedek"
 # SDIO: kendi GitHub release dosyaniz (v1.0). Bos birakirsaniz SDIO adimi atlanir.
 $SdioUrl  = "https://github.com/frkomer/Bakim/releases/download/v1.0/SDIO.zip"
 $SdioArgs = "-autoinstall -autoclose"    # SDIO surumunuzun belgelerine gore dogrulayin
-# TEST MODU: $true iken motor secimi sorulur (A/B/C). Gercek musteri isinde $false yapin.
+# TEST MODU: simdilik yalniz yer tutucu (ISO kaynak menusunde motor her zaman secilir).
 $TestModu = $true
 $UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 # -------------------------------------------------------------------
@@ -143,9 +147,60 @@ function Test-HtmlDosya([string]$Yol) {
 
 # Kesintiye dayanikli indirme: curl --retry KULLANILMAZ (indirileni atiyor); kendi dongu ile -C - kaldigi yerden devam eder.
 # BeklenenBoyut verilirse dosya tam o boyuta ulasana kadar devam eder; HTML hata sayfasi dosya sayilmaz.
+# Uzaktaki dosyanin boyutunu (bayt) sorar (curl HEAD). Bulunamazsa veya 1 MB'tan kucukse 0 doner.
+function Get-UzakBoyut([string]$Url, [string]$UserAgent) {
+    $b = [int64]0
+    try {
+        $satirlar = & curl.exe -sIL --ssl-no-revoke --connect-timeout 20 -A $UserAgent $Url 2>$null
+        foreach ($sat in @($satirlar)) {
+            if ("$sat" -match '^content-length:\s*(\d+)') { $b = [int64]$Matches[1] }
+        }
+    } catch { $b = [int64]0 }
+    if ($b -lt 1MB) { $b = [int64]0 }
+    return $b
+}
+
+# Indirme ilerleme satirini ayni satirda gunceller (yuzde biliniyorsa yuzde + kalan sure, bilinmiyorsa GB + hiz).
+function Show-IndirmeIlerleme([int64]$Simdi, [int64]$Baslangic, [int64]$Toplam, [datetime]$Basla) {
+    $sn = [math]::Max(1, ((Get-Date) - $Basla).TotalSeconds)
+    $hiz = (($Simdi - $Baslangic) / 1MB) / $sn
+    if ($Toplam -gt 0) {
+        $y = [int][math]::Min(99, [math]::Floor(100 * $Simdi / $Toplam))
+        $kalan = ""
+        if ($hiz -gt 0.1) {
+            $dk = [math]::Ceiling((($Toplam - $Simdi) / 1MB) / $hiz / 60)
+            if ($dk -le 1) { $kalan = " | kalan <1 dk" } else { $kalan = " | kalan ~{0} dk" -f $dk }
+        }
+        $m = "   Indiriliyor: %{0} | {1} / {2} GB | {3} MB/sn{4}" -f $y, [math]::Round($Simdi / 1GB, 2), [math]::Round($Toplam / 1GB, 2), [math]::Round($hiz, 1), $kalan
+    } else {
+        $m = "   Indiriliyor: {0} GB indirildi | {1} MB/sn" -f [math]::Round($Simdi / 1GB, 2), [math]::Round($hiz, 1)
+    }
+    [Console]::Write("`r" + $m.PadRight(110))
+}
+
+# curl'u arka planda calistirir, dosya buyudukce ilerleme gosterir. Donus: curl cikis kodu.
+function Invoke-CurlIlerlemeli([string]$Url, [string]$OutFile, [string]$UserAgent, [int64]$Toplam) {
+    $argStr = '-L -f -s -S -C - -A "{0}" --ssl-no-revoke --connect-timeout 25 --speed-limit 1024 --speed-time 120 "{1}" -o "{2}"' -f $UserAgent, $Url, $OutFile
+    $bas = [int64]0
+    if (Test-Path -LiteralPath $OutFile) { $bas = [int64](Get-Item -LiteralPath $OutFile).Length }
+    $t0 = Get-Date
+    $p = Start-Process -FilePath "curl.exe" -ArgumentList $argStr -NoNewWindow -PassThru
+    while (-not $p.HasExited) {
+        Start-Sleep -Milliseconds 1000
+        $simdi = $bas
+        if (Test-Path -LiteralPath $OutFile) { $simdi = [int64](Get-Item -LiteralPath $OutFile).Length }
+        Show-IndirmeIlerleme $simdi $bas $Toplam $t0
+    }
+    $p.WaitForExit()
+    [Console]::Write("`r" + (" " * 110) + "`r")
+    return [int]$p.ExitCode
+}
+
 function Invoke-ResilientDownload {
-    param([string]$Url, [string]$OutFile, [string]$UserAgent = "Mozilla/5.0", [int64]$BeklenenBoyut = 0, [int]$MaxDeneme = 25)
+    param([string]$Url, [string]$OutFile, [string]$UserAgent = "Mozilla/5.0", [int64]$BeklenenBoyut = 0, [int]$MaxDeneme = 25, [switch]$Ilerleme)
     $httpHata = 0
+    $toplamBoyut = $BeklenenBoyut
+    if ($Ilerleme -and $toplamBoyut -le 0) { $toplamBoyut = Get-UzakBoyut $Url $UserAgent }
     for ($deneme = 1; $deneme -le $MaxDeneme; $deneme++) {
         Wait-Internet
         if ($BeklenenBoyut -gt 0 -and (Test-Path $OutFile)) {
@@ -153,8 +208,14 @@ function Invoke-ResilientDownload {
             if ($mevcut -eq $BeklenenBoyut) { return $true }
             if ($mevcut -gt $BeklenenBoyut) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
         }
-        & curl.exe -L -f -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 1024 --speed-time 120 $Url -o $OutFile
-        $kod = $LASTEXITCODE
+        $kod = $null
+        if ($Ilerleme) {
+            try { $kod = Invoke-CurlIlerlemeli -Url $Url -OutFile $OutFile -UserAgent $UserAgent -Toplam $toplamBoyut } catch { $kod = $null }
+        }
+        if ($null -eq $kod) {
+            & curl.exe -L -f -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 1024 --speed-time 120 $Url -o $OutFile
+            $kod = $LASTEXITCODE
+        }
         if ($kod -eq 0 -and (Test-Path $OutFile)) {
             if (Test-HtmlDosya $OutFile) {
                 Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
@@ -179,8 +240,10 @@ function Invoke-ResilientDownload {
 
 function Invoke-Dism {
     param([string[]]$DismArgs)
-    & dism.exe @DismArgs | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "DISM hatasi (kod: $LASTEXITCODE): $($DismArgs -join ' ')" }
+    # DISM kendi ilerleme yuzdesini konsolda canli gosterir (Out-Null kullanilmaz; Start-Process ile cikti fonksiyon ciktisina karismaz).
+    $argStr = ($DismArgs | ForEach-Object { if ("$_" -match '\s') { '"' + $_ + '"' } else { "$_" } }) -join ' '
+    $p = Start-Process -FilePath "dism.exe" -ArgumentList $argStr -NoNewWindow -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "DISM hatasi (kod: $($p.ExitCode)): $($DismArgs -join ' ')" }
 }
 
 function Select-WinSurumVeDil {
@@ -221,14 +284,6 @@ function Select-WinSurumVeDil {
 
 # ----------------------------- ISO MOTORLARI -----------------------------
 
-# TEST modunda hangi motorun denenecegini sor (musteri modunda hep otomatik)
-function Get-MotorSecim {
-    if (-not $TestModu) { return "" }
-    $m = (Read-Host "TEST: motor sec (Enter = otomatik, A = Microsoft/Fido, B = Microsoft ESD, C = GitHub yedek)").Trim().ToUpper()
-    if ($m -eq "A" -or $m -eq "B" -or $m -eq "C") { return $m }
-    return ""
-}
-
 # MOTOR A: Fido ile Microsoft'un o anki guncel resmi ISO baglantisi
 function Get-IsoFido {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
@@ -257,7 +312,7 @@ function Get-IsoFido {
             return $false
         }
         Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi, indiriliyor (kaldigi yerden devam eder)..." -ForegroundColor Green
-        $ok = Invoke-ResilientDownload -Url $link.Trim() -OutFile $HedefYol -UserAgent $UA
+        $ok = Invoke-ResilientDownload -Url $link.Trim() -OutFile $HedefYol -UserAgent $UA -Ilerleme
         if ($ok -and (Test-Path $HedefYol) -and ((Get-Item $HedefYol).Length -gt 3GB)) {
             Write-Host "[1/2 MOTOR] Resmi Windows $WinSurum ($Dil) ISO basariyla indirildi!" -ForegroundColor Green
             return $true
@@ -313,8 +368,8 @@ function Get-IsoEsd {
         $dogru = $false
         for ($tur = 1; $tur -le 2 -and -not $dogru; $tur++) {
             Write-Host "[1/2 MOTOR - B] Resmi Microsoft ESD indiriliyor ($langKod), kesintiye dayanikli..." -ForegroundColor Green
-            if (-not (Invoke-ResilientDownload -Url $node.FilePath -OutFile $esd -UserAgent $UA -BeklenenBoyut $beklenenBoyut)) { throw "ESD indirilemedi (sonraki yonteme geciliyor)." }
-            Write-Host "[1/2 MOTOR - B] ESD dosyasi dogrulaniyor (SHA1)..." -ForegroundColor Cyan
+            if (-not (Invoke-ResilientDownload -Url $node.FilePath -OutFile $esd -UserAgent $UA -BeklenenBoyut $beklenenBoyut -Ilerleme)) { throw "ESD indirilemedi (sonraki yonteme geciliyor)." }
+            Write-Host "[1/2 MOTOR - B] ESD dosyasi dogrulaniyor (SHA1, birkac dakika surebilir)..." -ForegroundColor Cyan
             $gercek = (Get-FileHash $esd -Algorithm SHA1).Hash.ToUpper()
             if ($beklenenSha1 -and ($gercek -ne $beklenenSha1)) {
                 Write-Host "[1/2 MOTOR - B] SHA1 uyusmadi (bozuk indirme), dosya silinip bastan indirilecek." -ForegroundColor Yellow
@@ -366,62 +421,11 @@ function Get-IsoEsd {
     }
 }
 
-# MOTOR C: GitHub yedek deposu (parcali ISO + SHA-256). Sadece Turkce ISO icerir.
-function Get-IsoYedek {
-    param([string]$WinSurum, [string]$Dil, [string]$HedefYol)
-    if ($Dil -ne "Turkish") {
-        $o = Read-Host "Yedek depo sadece TURKCE ISO iceriyor (sectiginiz dil: $Dil). Yine de devam edilsin mi? (E/H)"
-        if ($o -ne "E" -and $o -ne "e") { return $false }
-    }
-    $prefix = "win11"; $parcaSayisi = 5
-    if ($WinSurum -eq "10") { $prefix = "win10"; $parcaSayisi = 4 }
-    $baseUrl  = "https://github.com/frkomer/Bakim/releases/download/v2.0"
-    $parcaDir = "$workDir\Parcalar"
-    New-Item -ItemType Directory -Force -Path $parcaDir | Out-Null
-    $hedefStream = $null
-    try {
-        Write-Host "`n[2/2 MOTOR] GitHub Kurtarma Deposuna (v2.0 - Turkish) geciliyor..." -ForegroundColor Cyan
-        Wait-Internet
-        $rawHash = (Invoke-WebRequest -Uri "$baseUrl/$prefix.sha256" -UseBasicParsing -TimeoutSec 30).Content
-        if ($rawHash -is [byte[]]) { $rawHash = [System.Text.Encoding]::UTF8.GetString($rawHash) }
-        $beklenenHash = (($rawHash.Trim() -split '\s+')[0]).ToUpper()
-
-        for ($i = 1; $i -le $parcaSayisi; $i++) {
-            $parcaAd = "{0}_part{1:D2}.bin" -f $prefix, $i
-            $hedefParca = "$parcaDir\$parcaAd"
-            Write-Host "  Indiriliyor ($i / $parcaSayisi): $parcaAd (Kesinti Korumali)..." -ForegroundColor Cyan
-            [void](Invoke-ResilientDownload -Url "$baseUrl/$parcaAd" -OutFile $hedefParca -UserAgent $UA)
-            if (-not (Test-Path $hedefParca) -or ((Get-Item $hedefParca).Length -lt 1MB)) { throw "Parca indirilemedi: $parcaAd" }
-        }
-        Write-Host "  Parcalar bayt bayt birlestiriliyor..." -ForegroundColor Cyan
-        Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
-        $hedefStream = [System.IO.File]::OpenWrite($HedefYol)
-        foreach ($dosya in (Get-ChildItem "$parcaDir\${prefix}_part*.bin" | Sort-Object Name)) {
-            $pStream = [System.IO.File]::OpenRead($dosya.FullName)
-            try { $pStream.CopyTo($hedefStream) } finally { $pStream.Close() }
-        }
-        $hedefStream.Close(); $hedefStream = $null
-        $gercekHash = (Get-FileHash $HedefYol -Algorithm SHA256).Hash.ToUpper()
-        if ($gercekHash -ne $beklenenHash) {
-            Remove-Item $HedefYol, $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
-            throw "SHA-256 uyusmazligi! Dosyalar silindi, tekrar deneyin."
-        }
-        Remove-Item $parcaDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "[2/2 MOTOR] Yedek ISO %100 SHA-256 dogrulamasiyla hazirlandi!" -ForegroundColor Green
-        return $true
-    } catch {
-        Write-Host "[2/2 MOTOR HATA] Yedek ISO isleminde hata: $($_.Exception.Message)" -ForegroundColor Red
-        return $false
-    } finally {
-        if ($hedefStream) { $hedefStream.Close() }
-    }
-}
-
-# Sira: A (Microsoft/Fido) -> B (Microsoft ESD) -> C (GitHub yedek). -KlasorOlur: B ISO yerine klasor uretebilir ($script:MedyaKlasor).
-function Get-HibritIso {
-    param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [switch]$KlasorOlur)
+# Sira: A (Microsoft/Fido) -> B (Microsoft ESD / MCT katalogu). -KlasorOlur: B ISO yerine klasor uretebilir ($script:MedyaKlasor).
+function Get-HibritIsoDene {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [string]$Motor = "", [switch]$KlasorOlur)
     $script:MedyaKlasor = $null
-    $ms = Get-MotorSecim
+    $ms = $Motor
     Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
     if ($ms -eq "" -or $ms -eq "A") {
         if (Get-IsoFido -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol) { return $true }
@@ -433,10 +437,49 @@ function Get-HibritIso {
         Remove-Item $HedefYol -Force -ErrorAction SilentlyContinue
         if ($ms -eq "B") { return $false }
     }
-    if ($ms -eq "" -or $ms -eq "C") {
-        if (Get-IsoYedek -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol) { return $true }
-    }
     return $false
+}
+
+# Resmi Microsoft Media Creation Tool'u indirir (imza kontrolu) ve acar. ISO'yu aracin kendisi kaydeder.
+function Start-ResmiMct {
+    param([string]$WinSurum)
+    $mctUrl = "https://go.microsoft.com/fwlink/?LinkId=691209"
+    if ($WinSurum -like "*11*") { $mctUrl = "https://go.microsoft.com/fwlink/?linkid=2156295" }
+    $mctDosya = Join-Path $workDir "MediaCreationTool.exe"
+    Remove-Item $mctDosya -Force -ErrorAction SilentlyContinue
+    Write-Host "Resmi Microsoft Media Creation Tool indiriliyor..." -ForegroundColor Cyan
+    $ok = $false
+    try { $ok = [bool](Invoke-ResilientDownload -Url $mctUrl -OutFile $mctDosya -UserAgent $UA -MaxDeneme 6 -Ilerleme) } catch { $ok = $false }
+    if (-not $ok -or -not (Test-Path $mctDosya)) { Write-Host "[HATA] Arac indirilemedi. Elle: https://www.microsoft.com/software-download" -ForegroundColor Red; return }
+    $imza = Get-AuthenticodeSignature $mctDosya
+    if ($imza.Status -ne "Valid" -or $imza.SignerCertificate.Subject -notlike "*Microsoft*") {
+        Write-Host "[HATA] Dosyanin Microsoft imzasi dogrulanamadi, acilmiyor." -ForegroundColor Red
+        Remove-Item $mctDosya -Force -ErrorAction SilentlyContinue
+        return
+    }
+    Write-Host "[TAMAM] Microsoft imzasi dogru. Arac aciliyor: 'ISO dosyasi' secenegini secip kaydedin." -ForegroundColor Green
+    Start-Process -FilePath $mctDosya -Wait
+    Write-Host "ISO'yu kaydettiyseniz bu menuden 'Mevcut ISO' secenegiyle secin (liste otomatik bulur)." -ForegroundColor Yellow
+}
+
+# Once A, sonra B. Ikisi de basarisizsa yedek menu (tekrar dene / resmi MCT / vazgec).
+function Get-HibritIso {
+    param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [string]$Motor = "", [switch]$KlasorOlur)
+    while ($true) {
+        if (Get-HibritIsoDene -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol -Motor $Motor -KlasorOlur:$KlasorOlur) { return $true }
+        Write-Host "`n[UYARI] Indirme basarisiz oldu. Ne yapmak istersiniz?" -ForegroundColor Yellow
+        Write-Host " 1 - Tekrar dene" -ForegroundColor White
+        $diger = ""
+        if ($Motor -eq "A") { $diger = "B" } elseif ($Motor -eq "B") { $diger = "A" }
+        if ($diger) { Write-Host " 2 - Diger motoru dene (Motor $diger)" -ForegroundColor White }
+        Write-Host " 3 - Resmi Microsoft Media Creation Tool'u indir ve ac (ISO'yu o kaydeder)" -ForegroundColor White
+        Write-Host " 0 - Vazgec" -ForegroundColor Red
+        $c = (Read-Host "Secim").Trim()
+        if ($c -eq "1") { continue }
+        if ($c -eq "2" -and $diger) { $Motor = $diger; continue }
+        if ($c -eq "3") { Start-ResmiMct -WinSurum $WinSurum; return $false }
+        return $false
+    }
 }
 
 $postTemplate = @'
@@ -597,10 +640,6 @@ if ('__ANYDESK__' -eq '1') {
         Set-Content -Path "C:\FRKOMER_RustDesk.txt" -Value $bilgiMetin
         Set-Content -Path "C:\Users\Public\Desktop\RustDesk_Bilgi.txt" -Value $bilgiMetin
         Start-Process notepad.exe -ArgumentList "C:\Users\Public\Desktop\RustDesk_Bilgi.txt"
-        $tgToken = '__TGTOKEN__'; $tgChat = '__TGCHAT__'
-        if ($tgToken -and $tgChat) {
-            try { $tr = Invoke-RestMethod -Uri "https://api.telegram.org/bot$tgToken/sendMessage" -Method Post -Body @{ chat_id = $tgChat; text = ("FRKOMER`n" + $bilgiMetin) } -ErrorAction Stop; if ($tr.ok) { $global:tgRdOk = $true } } catch {}
-        }
     }
 }
 
@@ -768,7 +807,7 @@ function Start-WindowsSetup {
         $oemScripts = Join-Path $kaynak 'sources\$OEM$\$$\Setup\Scripts'
         New-Item -ItemType Directory -Force -Path $oemScripts | Out-Null
 
-        $post = $postTemplate.Replace('__SDIOURL__', $SdioUrl).Replace('__SDIOARGS__', $SdioArgs).Replace('__ANYDESK__', '0').Replace('__TGTOKEN__', '').Replace('__TGCHAT__', '').Replace('__SIG_WINRAR__', '').Replace('__SIG_RUSTDESK__', '')
+        $post = $postTemplate.Replace('__SDIOURL__', $SdioUrl).Replace('__SDIOARGS__', $SdioArgs).Replace('__ANYDESK__', '0').Replace('__SIG_WINRAR__', '').Replace('__SIG_RUSTDESK__', '')
         if ($OfficeSurum -eq "2021" -or $OfficeSurum -eq "2024") {
             if ($OfficeLisans -eq "Volume") {
                 $kanal = "PerpetualVL$OfficeSurum"
@@ -897,28 +936,61 @@ function Find-IsoDosyalari {
             if (-not $gorulen.ContainsKey($f.FullName)) { $gorulen[$f.FullName] = $true; [void]$bulunan.Add($f) }
         }
     }
-    return @($bulunan | Sort-Object Length -Descending)
+    $script:UsbHarfler = @{}
+    try {
+        foreach ($dk in @(Get-Disk -ErrorAction SilentlyContinue | Where-Object { $_.BusType -eq "USB" })) {
+            foreach ($pt in @(Get-Partition -DiskNumber $dk.Number -ErrorAction SilentlyContinue | Where-Object { "$($_.DriveLetter)" -match "[A-Za-z]" })) { $script:UsbHarfler["$($pt.DriveLetter)"] = $true }
+        }
+        foreach ($vv in @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and $_.DriveType -eq "Removable" })) { $script:UsbHarfler["$($vv.DriveLetter)"] = $true }
+    } catch {}
+    return @($bulunan | Sort-Object @{ Expression = { if ($script:UsbHarfler.ContainsKey($_.FullName.Substring(0, 1))) { 0 } else { 1 } } }, @{ Expression = { $_.Length }; Descending = $true })
 }
 
 # ISO yolunu sorar: once bulunan ISO'lari numarali listeler. Donus: dosya yolu, "0" (geri), "99" (ana menu) veya elle yazilan metin.
 function Read-IsoYolu {
-    Write-Host "`nBilgisayarda ISO dosyalari araniyor (Indirilenler, Masaustu, Belgeler, diskler)..." -ForegroundColor Cyan
-    $liste = @(Find-IsoDosyalari)
-    if ($liste.Count -gt 0) {
-        Write-Host "Bulunan ISO dosyalari:" -ForegroundColor Yellow
-        for ($i = 0; $i -lt $liste.Count; $i++) {
-            Write-Host ("   {0} - {1}  ({2})" -f ($i + 1), $liste[$i].FullName, (Format-Boyut ([int64]$liste[$i].Length))) -ForegroundColor White
+    while ($true) {
+        Write-Host "`nBilgisayar ve USB bellekler taraniyor (Indirilenler, Masaustu, Belgeler, tum diskler)..." -ForegroundColor Cyan
+        $liste = @(Find-IsoDosyalari)
+        if ($liste.Count -gt 0) {
+            Write-Host "Bulunan ISO dosyalari ([USB] = USB bellekte):" -ForegroundColor Yellow
+            for ($i = 0; $i -lt $liste.Count; $i++) {
+                $etiket = "      "
+                if ($script:UsbHarfler.ContainsKey($liste[$i].FullName.Substring(0, 1))) { $etiket = "[USB] " }
+                Write-Host ("   {0} - {1}{2}  ({3})" -f ($i + 1), $etiket, $liste[$i].FullName, (Format-Boyut ([int64]$liste[$i].Length))) -ForegroundColor White
+            }
+            $soru = "ISO numarasi sec veya dosya yolunu yaz (Enter = yeniden tara | 0 = Geri | 99 = Ana Menu)"
+        } else {
+            Write-Host "   Hazir ISO bulunamadi. ISO'lu USB belegi simdi takabilirsiniz." -ForegroundColor Yellow
+            $soru = "USB'yi taktiktan sonra Enter = yeniden tara | dosya yolu yaz | 0 = Geri (indirmek icin) | 99 = Ana Menu"
         }
-    } else {
-        Write-Host "   ISO dosyasi bulunamadi. Yolu elle yazabilirsiniz." -ForegroundColor Yellow
+        $g = (Read-Host $soru).Trim().Trim('"')
+        if ($g -eq "") { continue }
+        if ($g -eq "0" -or $g -eq "99") { return $g }
+        if ($g -match '^\d+$') {
+            $n = [int]$g
+            if ($n -ge 1 -and $n -le $liste.Count) { return $liste[$n - 1].FullName }
+            Write-Host "Gecersiz numara." -ForegroundColor Red
+            continue
+        }
+        return $g
     }
-    $g = (Read-Host "ISO numarasi sec veya dosya yolunu yaz (0 = Geri | 99 = Ana Menu)").Trim().Trim('"')
-    if ($g -eq "0" -or $g -eq "99") { return $g }
-    if ($g -match '^\d+$') {
-        $n = [int]$g
-        if ($n -ge 1 -and $n -le $liste.Count) { return $liste[$n - 1].FullName }
+}
+
+# ISO kaynagini sorar. Donus: "HAZIR", "A", "B", "0" (geri) veya "99" (ana menu).
+function Read-IsoKaynak {
+    Write-Host "`n--- ISO KAYNAGI ---" -ForegroundColor Yellow
+    Write-Host " 1 - Hazir ISO kullan (bilgisayar ve USB otomatik taranir, en hizli)" -ForegroundColor White
+    Write-Host " 2 - Indir: Motor A (Microsoft Fido, resmi)" -ForegroundColor White
+    Write-Host " 3 - Indir: Motor B (Microsoft ESD / Media Creation Tool katalogu, resmi)" -ForegroundColor White
+    Write-Host " 0 - Geri  |  99 - Ana Menu" -ForegroundColor DarkGray
+    while ($true) {
+        $k = (Read-Host "Secim (1-3) [Varsayilan: 1]").Trim()
+        if ($k -eq "" -or $k -eq "1") { return "HAZIR" }
+        if ($k -eq "2") { return "A" }
+        if ($k -eq "3") { return "B" }
+        if ($k -eq "0" -or $k -eq "99") { return $k }
+        Write-Host "Gecersiz secim." -ForegroundColor Red
     }
-    return $g
 }
 
 # Bayt sayisini okunur yazar: GB (2 hane), MB (1 hane), KB veya bayt.
@@ -936,6 +1008,44 @@ function Get-KlasorBoyut([string]$Yol) {
         if ($m.Sum) { $t = [int64]$m.Sum }
     } catch {}
     return $t
+}
+
+# Robocopy'yi arka planda calistirir; hedef surucuye yazilan bayttan yuzde/hiz/kalan sure gosterir. Donus: robocopy cikis kodu ($null: calismadi).
+function Invoke-RobocopyIlerlemeli([string]$Kaynak, [string]$Hedef, [string[]]$Ekstra, [int64]$Beklenen) {
+    $argl = @($Kaynak, $Hedef) + $Ekstra
+    $surucu = ""
+    try { $surucu = Split-Path -Qualifier $Hedef } catch {}
+    $yaz0 = $null
+    if ($surucu) { $yaz0 = Get-DiskYazilan $surucu }
+    $basla = Get-Date
+    $job = Start-Job -ScriptBlock { param($a) & robocopy.exe @a | Out-Null; $LASTEXITCODE } -ArgumentList (, $argl)
+    while ($job.State -eq "Running") {
+        Start-Sleep -Milliseconds 1500
+        $yz = $null
+        if ($surucu) { $yz = Get-DiskYazilan $surucu }
+        if ($null -ne $yaz0 -and $null -ne $yz) { $b = [int64]($yz - $yaz0) } else { $b = [int64](Get-KlasorBoyut $Hedef) }
+        if ($b -lt 0) { $b = 0 }
+        if ($Beklenen -gt 0) {
+            if ($b -gt $Beklenen) { $b = $Beklenen }
+            $y = [int][math]::Min(99, [math]::Floor(100 * $b / $Beklenen))
+            $sn = [math]::Max(1, ((Get-Date) - $basla).TotalSeconds)
+            $hiz = ($b / 1MB) / $sn
+            $kalan = ""
+            if ($hiz -gt 0.1) {
+                $dk = [math]::Ceiling((($Beklenen - $b) / 1MB) / $hiz / 60)
+                if ($dk -le 1) { $kalan = " | kalan <1 dk" } else { $kalan = " | kalan ~{0} dk" -f $dk }
+            }
+            $m = "   Kopyalaniyor: %{0} | {1} / {2} | {3} MB/sn{4}" -f $y, (Format-Boyut ([int64]$b)), (Format-Boyut ([int64]$Beklenen)), [math]::Round($hiz, 1), $kalan
+        } else {
+            $m = "   Kopyalaniyor: {0} yazildi" -f (Format-Boyut ([int64]$b))
+        }
+        [Console]::Write("`r" + $m.PadRight(110))
+    }
+    $cikti = @(Receive-Job -Job $job -Wait)
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    [Console]::Write("`r" + (" " * 110) + "`r")
+    if ($cikti.Count -eq 0) { return $null }
+    return [int]($cikti | Select-Object -Last 1)
 }
 
 # Yedek hedefi olabilecek diskler: USB/harici diskler VE bilgisayardaki 2. fiziksel ic HDD/SSD (C:'nin bulundugu disk, sistem/boot diski, sanal ve optik suruculer haric; Ventoy bolumleri haric).
@@ -1331,19 +1441,17 @@ while ($true) {
                 $w = $bilgi.Win
                 $d = $bilgi.Dil
                 $masaustoIso = "$env:USERPROFILE\Desktop\Windows" + $w + "_" + $d + ".iso"
-                if (Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso) { Write-Host "`n[TAMAM] ISO hazir: $masaustoIso" -ForegroundColor Green }
+                $mt = (Read-Host "Motor (Enter = otomatik A sonra B | A = Fido | B = ESD)").Trim().ToUpper()
+                if ($mt -ne "A" -and $mt -ne "B") { $mt = "" }
+                if (Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso -Motor $mt) { Write-Host "`n[TAMAM] ISO hazir: $masaustoIso" -ForegroundColor Green }
                 else { Write-Host "`n[HATA] ISO hicbir motorla hazirlanamadi." -ForegroundColor Red }
                 Duraklat
             }
             "2" {
-                Write-Host " 1 - Yeni ISO Indir" -ForegroundColor White
-                Write-Host " 2 - Mevcut ISO Yolunu Gir" -ForegroundColor White
-                Write-Host " 0 - Geri" -ForegroundColor Red
-                Write-Host " 99 - Ana Menu (Main Menu)" -ForegroundColor Red
-                $kaynak = Read-Host "Secim (1-2 / 0)"
+                $kaynak = Read-IsoKaynak
                 if ($kaynak -eq "99") { $script:Ana99 = $true; break }
                 if ($kaynak -eq "0") { break }
-                if ($kaynak -eq "2") {
+                if ($kaynak -eq "HAZIR") {
                     $yol = Read-IsoYolu
                     if ($yol -eq "99") { $script:Ana99 = $true; break }
                     if ($yol -eq "0") { break }
@@ -1352,7 +1460,7 @@ while ($true) {
                 } else {
                     $bilgi = Select-WinSurumVeDil
                     if ($null -eq $bilgi) { break }
-                    if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -KlasorOlur) {
+                    if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -Motor $kaynak -KlasorOlur) {
                         [void](Start-WindowsSetup -IsoYolu $isoDosya -MedyaKlasor $script:MedyaKlasor -TemizKurulum $false)
                     } else { Write-Host "[HATA] ISO hicbir motorla hazirlanamadi." -ForegroundColor Red }
                 }
@@ -1382,14 +1490,12 @@ while ($true) {
                     if ($lisSec -eq "2") { $officeLisans = "Volume" }
                 }
 
-                Write-Host " 1 - Yeni ISO Indir ve Kur" -ForegroundColor White
-                Write-Host " 2 - Mevcut ISO ile Kur" -ForegroundColor White
-                $kaynak = Read-Host "Secim (1-2)"
+                $kaynak = Read-IsoKaynak
                 if ($kaynak -eq "99") { $script:Ana99 = $true; break }
                 if ($kaynak -eq "0") { break }
                 $yol = ""
                 $bilgi = $null
-                if ($kaynak -eq "2") {
+                if ($kaynak -eq "HAZIR") {
                     $yol = Read-IsoYolu
                     if ($yol -eq "99") { $script:Ana99 = $true; break }
                     if ($yol -eq "0") { break }
@@ -1414,10 +1520,10 @@ while ($true) {
                 $onay = Read-Host "Devam icin FORMAT yazin (Iptal: Enter)"
                 if ($onay -cne "FORMAT") { Write-Host "Iptal edildi." -ForegroundColor Yellow; Duraklat; break }
 
-                if ($kaynak -eq "2") {
+                if ($kaynak -eq "HAZIR") {
                     [void](Start-WindowsSetup -IsoYolu $yol -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
                 } else {
-                    if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -KlasorOlur) {
+                    if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -Motor $kaynak -KlasorOlur) {
                         [void](Start-WindowsSetup -IsoYolu $isoDosya -MedyaKlasor $script:MedyaKlasor -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
                     } else { Write-Host "[HATA] ISO hicbir motorla hazirlanamadi, kurulum baslatilmadi." -ForegroundColor Red }
                 }
@@ -1461,9 +1567,12 @@ while ($true) {
                     $isoVol = Get-DiskImage -ImagePath $yol | Get-Volume
                     $isoHarf = "$($isoVol.DriveLetter):"
                     Write-Host "Dosyalar kopyalaniyor..." -ForegroundColor Cyan
-                    & robocopy.exe "$isoHarf\" "$usbHarf\" /E /XF install.wim /NFL /NDL /NJH /NJS /NP | Out-Null
-                    if ($LASTEXITCODE -ge 8) { throw "Kopyalama hatasi (robocopy $LASTEXITCODE). FAT32'de 4 GB ustu dosya olabilir." }
                     $wim = "$isoHarf\sources\install.wim"
+                    $wimBoyut = [int64]0
+                    if (Test-Path $wim) { $wimBoyut = [int64](Get-Item $wim).Length }
+                    $beklenenKopya = [int64](Get-KlasorBoyut "$isoHarf\") - $wimBoyut
+                    $kopyaKod = Invoke-RobocopyIlerlemeli "$isoHarf\" "$usbHarf\" @("/E", "/XF", "install.wim", "/NFL", "/NDL", "/NJH", "/NJS", "/NP") $beklenenKopya
+                    if ($null -eq $kopyaKod -or $kopyaKod -ge 8) { throw "Kopyalama hatasi (robocopy kodu: $kopyaKod). FAT32'de 4 GB ustu dosya olabilir." }
                     if (Test-Path $wim) {
                         Write-Host "install.wim FAT32 icin bolunuyor..." -ForegroundColor Cyan
                         Invoke-Dism @("/Split-Image", "/ImageFile:$wim", "/SWMFile:$usbHarf\sources\install.swm", "/FileSize:3800")
