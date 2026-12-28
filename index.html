@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 7)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 8)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 8: secenek 4 (Bootable USB) ISO yolu da otomatik arama + numarali liste kullanir (rev. 7'de atlanmisti).
   - v1.3 rev. 7: 'ISO dosya yolunu girin' yerine bilgisayardaki ISO dosyalari otomatik aranip numarali liste gosterilir (Indirilenler, Masaustu, Belgeler, diskler); numara secilir ya da yol elle yazilir; 0 = Geri, 99 = Ana Menu. Betik kapaninca $ErrorActionPreference ve $ProgressPreference eski degerine doner (irm|iex ile acilinca oturuma sizmiyordu).
   - v1.3 rev. 6: kucuk boyutlar KB/MB olarak gosterilir (Format-Boyut; '0 GB' yerine); yer yok mesaji veri/pay/gereken/bos alan satirlari + neden cumlesi; yedekteki Bolum_X\Tum klasorunun gizli+sistem ozelligi kaldirilir (musteri Gezgin'de gorur).
   - v1.3 rev. 5: ilerleme yuzdesi/hizi hedef diske GERCEKTE yazilan bayt sayisindan hesaplanir (Windows disk sayaci); sayac okunamazsa klasor boyutuna doner. 'kalan <1 dk' duzeltildi.
@@ -1423,7 +1424,7 @@ while ($true) {
                 Duraklat
             }
             "4" {
-                $yol = (Read-Host "USB'ye yazilacak ISO dosyasinin yolunu girin (Geri: 0 / Ana Menu: 99)").Trim('"')
+                $yol = Read-IsoYolu
                 if ($yol -eq "99") { $script:Ana99 = $true; break }
                 if ($yol -eq "0") { break }
                 if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Duraklat; break }
