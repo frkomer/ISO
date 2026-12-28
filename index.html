@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 12)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 13)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 13: Bootable USB (secenek 4) Mod 3: MBR, ilk bolum FAT32 kurulum (ISO boyutu + pay, en az 8 GB, aktif) + kalan alan NTFS 'VERI' bolumu (buyuk dosyalar icin); hem Legacy hem UEFI acilir. Mod 2 (tek FAT32) varsayilan kalir.
   - v1.3 rev. 12: ISO kaynak menusu: 1 = hazir ISO (bilgisayar + USB tek listede taranir, USB'dekiler [USB] etiketiyle en ustte; bulunamazsa USB takip Enter ile yeniden tara), 2 = Indir Motor A (Fido), 3 = Indir Motor B (ESD/MCT katalogu). Indirme basarisizsa: tekrar dene / diger motor / resmi MCT. TEST motor sorusu kaldirildi.
   - v1.3 rev. 11: A ve B ikisi de basarisiz olursa yedek menu: 1 tekrar dene, 2 resmi Microsoft Media Creation Tool'u indirip ac (imza kontrollu; ISO'yu o kaydeder, sonra 'Mevcut ISO' ile secilir), 0 vazgec.
   - v1.3 rev. 10: Motor C (GitHub yedek ISO) KALDIRILDI (yasal risk: Microsoft ISO'sunu yeniden dagitmamak icin); yalniz A (Fido) ve B (Microsoft ESD/MCT katalogu) kaldi; ikisi de basarisiz olursa resmi Microsoft indirme sayfasi gosterilir. Kullanilmayan Telegram bildirim kodu kaldirildi. Bootable USB (secenek 4) dosya kopyalama da yuzde/hiz/kalan sure gosterir.
@@ -1537,8 +1538,10 @@ while ($true) {
 
                 Write-Host " 1 - Sadece UEFI   (GPT + FAT32)"
                 Write-Host " 2 - UEFI + Legacy (MBR + FAT32)  [Varsayilan, her cihazda acilir]"
-                $mod = Read-Host "Mod (1-2)"
+                Write-Host " 3 - UEFI + Legacy + VERI bolumu (MBR: FAT32 kurulum bolumu + kalan alan NTFS, buyuk dosyalar icin)"
+                $mod = Read-Host "Mod (1-3)"
                 $gpt = ($mod -eq "1")
+                $veriBolumu = ($mod -eq "3")
 
                 $usbler = @(Get-Disk | Where-Object { $_.BusType -eq "USB" -and -not $_.IsSystem -and -not $_.IsBoot })
                 if ($usbler.Count -eq 0) { Write-Host "USB disk bulunamadi." -ForegroundColor Red; Duraklat; break }
@@ -1549,6 +1552,15 @@ while ($true) {
                 $hedefDisk = $usbler | Where-Object { "$($_.Number)" -eq $diskNo }
                 if (-not $hedefDisk) { Write-Host "Gecersiz disk! Sadece listedeki USB diskler secilebilir." -ForegroundColor Red; Duraklat; break }
                 if ($hedefDisk.Size -lt 7GB) { Write-Host "USB en az 8 GB olmali." -ForegroundColor Red; Duraklat; break }
+                $bootBoyut = [int64]0
+                if ($veriBolumu) {
+                    $isoUz = [int64](Get-Item -LiteralPath $yol).Length
+                    $bootBoyut = [int64]([math]::Max(8GB, [math]::Ceiling(($isoUz + 1.5GB) / 1GB) * 1GB))
+                    if ([int64]$hedefDisk.Size -lt ($bootBoyut + 2GB)) {
+                        Write-Host ("Mod 3 icin USB en az {0} olmali (kurulum bolumu {1} + veri icin en az 2 GB)." -f (Format-Boyut ($bootBoyut + 2GB)), (Format-Boyut $bootBoyut)) -ForegroundColor Red
+                        Duraklat; break
+                    }
+                }
                 $onay = Read-Host "DIKKAT: Disk $diskNo ($($hedefDisk.FriendlyName)) tamamen silinecek! Onayliyor musunuz? (E/H)"
                 if ($onay -ne "E" -and $onay -ne "e") { break }
 
@@ -1556,11 +1568,17 @@ while ($true) {
                 Clear-Disk -Number $n -RemoveData -RemoveOEM -Confirm:$false
                 $stil = "MBR"; if ($gpt) { $stil = "GPT" }
                 if ((Get-Disk -Number $n).PartitionStyle -eq "RAW") { Initialize-Disk -Number $n -PartitionStyle $stil }
-                $boyut = [int64][math]::Min([int64]$hedefDisk.Size - 64MB, 32GB - 1MB)
+                if ($veriBolumu) { $boyut = $bootBoyut }
+                else { $boyut = [int64][math]::Min([int64]$hedefDisk.Size - 64MB, 32GB - 1MB) }
                 if ($gpt) { $part = New-Partition -DiskNumber $n -Size $boyut -AssignDriveLetter }
                 else      { $part = New-Partition -DiskNumber $n -Size $boyut -AssignDriveLetter -IsActive }
                 Format-Volume -Partition $part -FileSystem FAT32 -NewFileSystemLabel "FRKOMER_WIN" -Confirm:$false | Out-Null
                 $usbHarf = "$($part.DriveLetter):"
+                if ($veriBolumu) {
+                    $veriPart = New-Partition -DiskNumber $n -UseMaximumSize -AssignDriveLetter
+                    Format-Volume -Partition $veriPart -FileSystem NTFS -NewFileSystemLabel "VERI" -Confirm:$false | Out-Null
+                    Write-Host "[TAMAM] Veri bolumu hazir: $($veriPart.DriveLetter): (NTFS, VERI)" -ForegroundColor Green
+                }
 
                 Mount-DiskImage -ImagePath $yol | Out-Null
                 try {
