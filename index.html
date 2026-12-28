@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 6)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 7)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 7: 'ISO dosya yolunu girin' yerine bilgisayardaki ISO dosyalari otomatik aranip numarali liste gosterilir (Indirilenler, Masaustu, Belgeler, diskler); numara secilir ya da yol elle yazilir; 0 = Geri, 99 = Ana Menu. Betik kapaninca $ErrorActionPreference ve $ProgressPreference eski degerine doner (irm|iex ile acilinca oturuma sizmiyordu).
   - v1.3 rev. 6: kucuk boyutlar KB/MB olarak gosterilir (Format-Boyut; '0 GB' yerine); yer yok mesaji veri/pay/gereken/bos alan satirlari + neden cumlesi; yedekteki Bolum_X\Tum klasorunun gizli+sistem ozelligi kaldirilir (musteri Gezgin'de gorur).
   - v1.3 rev. 5: ilerleme yuzdesi/hizi hedef diske GERCEKTE yazilan bayt sayisindan hesaplanir (Windows disk sayaci); sayac okunamazsa klasor boyutuna doner. 'kalan <1 dk' duzeltildi.
   - v1.3 rev. 4: ilerleme gostergesi Write-Progress yerine ayni satirda guncellenen yazi oldu (betigin basindaki ProgressPreference=SilentlyContinue Write-Progress'i gizliyordu).
@@ -22,6 +23,8 @@
   - Dosya sadece ASCII icerir. ILK TESTI MUTLAKA SANAL MAKINEDE YAPIN.
 #>
 
+$script:EskiEap = $ErrorActionPreference
+$script:EskiPp = $ProgressPreference
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = 'SilentlyContinue'
@@ -859,6 +862,64 @@ function Get-DigerBolumler {
     return $liste
 }
 
+# Bilgisayardaki ISO dosyalarini bulur: kullanici klasorleri (Indirilenler, Masaustu, Belgeler) ve her diskin koku + 1-2 alt klasor. Sistem klasorleri taranmaz.
+function Find-IsoDosyalari {
+    $bulunan = New-Object System.Collections.ArrayList
+    $gorulen = @{}
+    $haric = '^(\$.*|Windows|Windows\.old|Program Files|Program Files \(x86\)|ProgramData|Users|Recovery|PerfLogs|System Volume Information|Documents and Settings|Config\.Msi|MSOCache)$'
+    $adaylar = New-Object System.Collections.ArrayList
+    try {
+        foreach ($u in @(Get-ChildItem -LiteralPath ($env:SystemDrive + "\Users") -Directory -Force -ErrorAction SilentlyContinue)) {
+            foreach ($alt in @("Downloads", "Desktop", "Documents")) {
+                $p = Join-Path $u.FullName $alt
+                if (Test-Path -LiteralPath $p) { [void]$adaylar.Add(@{ Yol = $p; Derinlik = 1 }) }
+            }
+        }
+    } catch {}
+    try {
+        foreach ($v in @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and ($_.DriveType -eq "Fixed" -or $_.DriveType -eq "Removable") -and $_.Size -gt 0 })) {
+            $kok = "$($v.DriveLetter):\"
+            [void]$adaylar.Add(@{ Yol = $kok; Derinlik = 0 })
+            foreach ($d in @(Get-ChildItem -LiteralPath $kok -Directory -Force -ErrorAction SilentlyContinue)) {
+                if ($d.Name -match $haric) { continue }
+                if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                [void]$adaylar.Add(@{ Yol = $d.FullName; Derinlik = 2 })
+            }
+        }
+    } catch {}
+    foreach ($a in $adaylar) {
+        try {
+            if ($a.Derinlik -eq 0) { $dosyalar = @(Get-ChildItem -LiteralPath $a.Yol -Filter "*.iso" -File -Force -ErrorAction SilentlyContinue) }
+            else { $dosyalar = @(Get-ChildItem -LiteralPath $a.Yol -Filter "*.iso" -File -Force -Recurse -Depth $a.Derinlik -ErrorAction SilentlyContinue) }
+        } catch { $dosyalar = @() }
+        foreach ($f in $dosyalar) {
+            if (-not $gorulen.ContainsKey($f.FullName)) { $gorulen[$f.FullName] = $true; [void]$bulunan.Add($f) }
+        }
+    }
+    return @($bulunan | Sort-Object Length -Descending)
+}
+
+# ISO yolunu sorar: once bulunan ISO'lari numarali listeler. Donus: dosya yolu, "0" (geri), "99" (ana menu) veya elle yazilan metin.
+function Read-IsoYolu {
+    Write-Host "`nBilgisayarda ISO dosyalari araniyor (Indirilenler, Masaustu, Belgeler, diskler)..." -ForegroundColor Cyan
+    $liste = @(Find-IsoDosyalari)
+    if ($liste.Count -gt 0) {
+        Write-Host "Bulunan ISO dosyalari:" -ForegroundColor Yellow
+        for ($i = 0; $i -lt $liste.Count; $i++) {
+            Write-Host ("   {0} - {1}  ({2})" -f ($i + 1), $liste[$i].FullName, (Format-Boyut ([int64]$liste[$i].Length))) -ForegroundColor White
+        }
+    } else {
+        Write-Host "   ISO dosyasi bulunamadi. Yolu elle yazabilirsiniz." -ForegroundColor Yellow
+    }
+    $g = (Read-Host "ISO numarasi sec veya dosya yolunu yaz (0 = Geri | 99 = Ana Menu)").Trim().Trim('"')
+    if ($g -eq "0" -or $g -eq "99") { return $g }
+    if ($g -match '^\d+$') {
+        $n = [int]$g
+        if ($n -ge 1 -and $n -le $liste.Count) { return $liste[$n - 1].FullName }
+    }
+    return $g
+}
+
 # Bayt sayisini okunur yazar: GB (2 hane), MB (1 hane), KB veya bayt.
 function Format-Boyut([int64]$Bayt) {
     if ($Bayt -ge 1GB) { return ("{0} GB" -f [math]::Round($Bayt / 1GB, 2)) }
@@ -1282,7 +1343,7 @@ while ($true) {
                 if ($kaynak -eq "99") { $script:Ana99 = $true; break }
                 if ($kaynak -eq "0") { break }
                 if ($kaynak -eq "2") {
-                    $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                    $yol = Read-IsoYolu
                     if ($yol -eq "99") { $script:Ana99 = $true; break }
                     if ($yol -eq "0") { break }
                     if (Test-Path $yol) { [void](Start-WindowsSetup -IsoYolu $yol -TemizKurulum $false) }
@@ -1328,7 +1389,7 @@ while ($true) {
                 $yol = ""
                 $bilgi = $null
                 if ($kaynak -eq "2") {
-                    $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                    $yol = Read-IsoYolu
                     if ($yol -eq "99") { $script:Ana99 = $true; break }
                     if ($yol -eq "0") { break }
                     if (-not (Test-Path $yol)) { Write-Host "ISO bulunamadi!" -ForegroundColor Red; Duraklat; break }
@@ -1423,7 +1484,7 @@ while ($true) {
                 $islem = Read-Host "Secim (1-2 / 0)"
                 if ($islem -eq "99") { $script:Ana99 = $true; break }
                 if ($islem -eq "0") { break }
-                $yol = (Read-Host "ISO dosya yolunu girin").Trim('"')
+                $yol = Read-IsoYolu
                 if ($yol -eq "99") { $script:Ana99 = $true; break }
                 if ($yol -eq "0") { break }
                 if (Test-Path $yol) {
@@ -1439,7 +1500,7 @@ while ($true) {
                 Duraklat
             }
             "6" {
-                $yol = (Read-Host "Windows ISO dosya yolunu girin (Geri: 0 / Ana Menu: 99)").Trim('"')
+                $yol = Read-IsoYolu
                 if ($yol -eq "99") { $script:Ana99 = $true; break }
                 if ($yol -eq "0") { break }
                 if (Test-Path $yol) {
@@ -1471,8 +1532,8 @@ while ($true) {
                 } else { Write-Host "Yedek klasoru bulunamadi: $driverDir" -ForegroundColor Red }
                 Duraklat
             }
-            "0"  { return }
-            "99" { return }
+            "0"  { $ErrorActionPreference = $script:EskiEap; $ProgressPreference = $script:EskiPp; return }
+            "99" { $ErrorActionPreference = $script:EskiEap; $ProgressPreference = $script:EskiPp; return }
             default { }
         }
         if ($script:Ana99) { $script:Ana99 = $false; return }
