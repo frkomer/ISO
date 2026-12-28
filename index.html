@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 5)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 6)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 6: kucuk boyutlar KB/MB olarak gosterilir (Format-Boyut; '0 GB' yerine); yer yok mesaji veri/pay/gereken/bos alan satirlari + neden cumlesi; yedekteki Bolum_X\Tum klasorunun gizli+sistem ozelligi kaldirilir (musteri Gezgin'de gorur).
   - v1.3 rev. 5: ilerleme yuzdesi/hizi hedef diske GERCEKTE yazilan bayt sayisindan hesaplanir (Windows disk sayaci); sayac okunamazsa klasor boyutuna doner. 'kalan <1 dk' duzeltildi.
   - v1.3 rev. 4: ilerleme gostergesi Write-Progress yerine ayni satirda guncellenen yazi oldu (betigin basindaki ProgressPreference=SilentlyContinue Write-Progress'i gizliyordu).
   - v1.3 rev. 3: yedek kopyalanirken ilerleme cubugu eklendi (klasor yuzdesi, toplam yuzde, GB, hiz, kalan sure); kopyalama arka planda calisir, hedef klasorun boyutu olculerek yuzde hesaplanir.
@@ -858,6 +859,14 @@ function Get-DigerBolumler {
     return $liste
 }
 
+# Bayt sayisini okunur yazar: GB (2 hane), MB (1 hane), KB veya bayt.
+function Format-Boyut([int64]$Bayt) {
+    if ($Bayt -ge 1GB) { return ("{0} GB" -f [math]::Round($Bayt / 1GB, 2)) }
+    if ($Bayt -ge 1MB) { return ("{0} MB" -f [math]::Round($Bayt / 1MB, 1)) }
+    if ($Bayt -ge 1KB) { return ("{0} KB" -f [math]::Round($Bayt / 1KB, 0)) }
+    return ("{0} bayt" -f $Bayt)
+}
+
 function Get-KlasorBoyut([string]$Yol) {
     $t = [int64]0
     try {
@@ -938,6 +947,13 @@ function Copy-YedekKlasor([string]$Kaynak, [string]$Hedef, [string]$LogYolu, [bo
     if ($cikti.Count -eq 0) { return $false }
     $kod = [int]($cikti | Select-Object -Last 1)
     if ($kod -ge 8) { return $false }
+    if ($Bolum) {
+        # Surucu kokunun gizli+sistem ozelligi hedef klasore tasinir; musteri Gezgin'de bos gorur. Sadece bu kok klasorden kaldir.
+        try {
+            $hk = Get-Item -LiteralPath $Hedef -Force
+            $hk.Attributes = ($hk.Attributes -band (-bnot ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)))
+        } catch {}
+    }
     Write-Host "   Dogrulaniyor..." -ForegroundColor DarkGray
     & robocopy.exe $Kaynak $Hedef $df /E /XJ /L /R:0 /W:0 /NP /NFL /NDL /NJH /NJS @ek | Out-Null
     $kod2 = $LASTEXITCODE
@@ -953,7 +969,7 @@ function Select-YedekHedef([string]$Tur, $Digerler) {
     if ($liste.Count -eq 0) { Write-Host "   Uygun bir disk bulunamadi. Diski takip tekrar deneyebilirsiniz." -ForegroundColor Yellow }
     for ($i = 0; $i -lt $liste.Count; $i++) {
         $h = $liste[$i]
-        Write-Host ("   {0} - {1}:  {2}  [{3}]  bos alan {4} GB  ({5})" -f ($i + 1), $h.Harf, $h.Etiket, $h.FS, [math]::Round($h.BosBayt / 1GB, 1), $h.Disk) -ForegroundColor White
+        Write-Host ("   {0} - {1}:  {2}  [{3}]  bos alan {4}  ({5})" -f ($i + 1), $h.Harf, $h.Etiket, $h.FS, (Format-Boyut ([int64]$h.BosBayt)), $h.Disk) -ForegroundColor White
     }
     $sec = (Read-Host "Hedef numarasi (listede yoksa surucu harfi, orn: E | 0 = Geri | 99 = Ana Menu)").Trim().TrimEnd(":").ToUpper()
     if ($sec -eq "99") { $script:Ana99 = $true; return $null }
@@ -1043,7 +1059,7 @@ function Invoke-YedekSecimi {
     }
     $digerler = @(Get-DigerBolumler)
     foreach ($d in $digerler) {
-        Write-Host ("`nBu diskte baska bolum var: {0}:  {1}  [{2}]  dolu {3} GB" -f $d.Harf, $d.Etiket, $d.FS, [math]::Round($d.Kullanilan / 1GB, 1)) -ForegroundColor Yellow
+        Write-Host ("`nBu diskte baska bolum var: {0}:  {1}  [{2}]  dolu {3}" -f $d.Harf, $d.Etiket, $d.FS, (Format-Boyut ([int64]$d.Kullanilan))) -ForegroundColor Yellow
         $o = (Read-Host "$($d.Harf): bolumunun TUM icerigi de yedeklensin mi? (E/H)").Trim()
         if ($o -eq "E" -or $o -eq "e") {
             $kaynaklar += [pscustomobject]@{ Kullanici = "Bolum_$($d.Harf)"; Klasor = "Tum"; Yol = "$($d.Harf):\"; Bolum = $true; Boyut = $d.Kullanilan }
@@ -1056,7 +1072,7 @@ function Invoke-YedekSecimi {
             $cb = [int64]0
             try { $cb = [int64](Get-KlasorBoyut $c.Yol) } catch {}
             $c | Add-Member -NotePropertyName Boyut -NotePropertyValue $cb -Force
-            Write-Host ("   C:\{0}  ({1} GB)" -f $c.Klasor, [math]::Round($cb / 1GB, 2)) -ForegroundColor White
+            Write-Host ("   C:\{0}  ({1})" -f $c.Klasor, (Format-Boyut ([int64]$cb))) -ForegroundColor White
         }
         $ckSec = ""
         while ($ckSec -ne "E" -and $ckSec -ne "S" -and $ckSec -ne "H") {
@@ -1065,7 +1081,7 @@ function Invoke-YedekSecimi {
         foreach ($c in $ckok) {
             $al = ($ckSec -eq "E")
             if ($ckSec -eq "S") {
-                $o = (Read-Host ("C:\{0} ({1} GB) yedeklensin mi? (E/H)" -f $c.Klasor, [math]::Round([int64]$c.Boyut / 1GB, 2))).Trim()
+                $o = (Read-Host ("C:\{0} ({1}) yedeklensin mi? (E/H)" -f $c.Klasor, (Format-Boyut ([int64]$c.Boyut)))).Trim()
                 $al = ($o -eq "E" -or $o -eq "e")
             }
             if ($al) { $kaynaklar += $c }
@@ -1077,9 +1093,9 @@ function Invoke-YedekSecimi {
         if ($null -ne $k.Boyut) { $b = [int64]$k.Boyut } else { $b = Get-KlasorBoyut $k.Yol }
         $k | Add-Member -NotePropertyName Boyut -NotePropertyValue $b -Force
         $tumToplam += $b
-        Write-Host ("   {0} \ {1} : {2} GB" -f $k.Kullanici, $k.Klasor, [math]::Round($b / 1GB, 2)) -ForegroundColor White
+        Write-Host ("   {0} \ {1} : {2}" -f $k.Kullanici, $k.Klasor, (Format-Boyut ([int64]$b))) -ForegroundColor White
     }
-    Write-Host ("   TOPLAM: {0} GB" -f [math]::Round($tumToplam / 1GB, 2)) -ForegroundColor Green
+    Write-Host ("   TOPLAM: {0}" -f (Format-Boyut ([int64]$tumToplam))) -ForegroundColor Green
 
     $zaman = Get-Date -Format "yyyyMMdd_HHmm"
     $hedefTur = "C"
@@ -1111,8 +1127,11 @@ function Invoke-YedekSecimi {
         if ($bos -ge $gerekli) { break }
 
         Write-Host "`n--- HEDEFTE YETERLI ALAN BULUNAMADI ---" -ForegroundColor Yellow
-        Write-Host ("   Yedeklenecek veri   : {0} GB" -f [math]::Round($toplam / 1GB, 1)) -ForegroundColor White
-        Write-Host ("   Hedefte bos alan    : {0} GB" -f [math]::Round($bos / 1GB, 1)) -ForegroundColor White
+        Write-Host ("   Yedeklenecek veri      : {0}" -f (Format-Boyut ([int64]$toplam))) -ForegroundColor White
+        Write-Host ("   Guvenlik payi          : {0}  (%5 dogrulama/dosya sistemi payi + {1} sistemde birakilan alan)" -f (Format-Boyut ([int64]($gerekli - $toplam))), (Format-Boyut ([int64]$pay))) -ForegroundColor White
+        Write-Host ("   Gereken toplam alan    : {0}" -f (Format-Boyut ([int64]$gerekli))) -ForegroundColor White
+        Write-Host ("   Hedefte bos alan       : {0}" -f (Format-Boyut ([int64]$bos))) -ForegroundColor White
+        Write-Host "   Neden: yedegin yaninda bu pay da bos kalmazsa kopyalama yarida kesilebilir." -ForegroundColor DarkYellow
         Write-Host "`nLutfen bir yontem secin:" -ForegroundColor Cyan
         Write-Host " 1 - Buyuk klasorleri atlayarak yedekle" -ForegroundColor White
         Write-Host " 2 - Harici diske / USB bellege yonlendir" -ForegroundColor White
@@ -1129,7 +1148,7 @@ function Invoke-YedekSecimi {
         $sonuc = Select-AtlananKlasorler $kaynaklar $bos $pay
         if (-not $sonuc) { continue }
         Write-Host "`nSu klasorler YEDEKLENMEYECEK (atlanacak):" -ForegroundColor Yellow
-        foreach ($a in $sonuc.Atlanan) { Write-Host ("   - {0} \ {1}  ({2} GB)" -f $a.Kullanici, $a.Klasor, [math]::Round([int64]$a.Boyut / 1GB, 1)) -ForegroundColor Yellow }
+        foreach ($a in $sonuc.Atlanan) { Write-Host ("   - {0} \ {1}  ({2})" -f $a.Kullanici, $a.Klasor, (Format-Boyut ([int64]$a.Boyut))) -ForegroundColor Yellow }
         Write-Host "Atlanan klasorlerdeki dosyalar format sonrasi GERI GETIRILEMEZ." -ForegroundColor Red
         $o = (Read-Host "Bu klasorler atlanarak devam edilsin mi? (E/H)").Trim()
         if ($o -ne "E" -and $o -ne "e") { continue }
