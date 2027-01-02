@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
-  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 13)
+  FRKOMER WINDOWS DEPLOYMENT ENGINE (ISO menusu) v1.3 (rev. 14)
   - Menu basliklari ve secenek adlari degismedi.
+  - v1.3 rev. 14: (a) install.wim bolunurken (FAT32 icin) yuzde/GB/hiz/kalan sure gosterilir; (b) kucuk indirmelerde ham curl tablosu gizlendi; (c) Motor B ISO icin ek arac (oscdimg) yoksa sakin mesaj ve yedek menude gereksiz 'Motor B' secenegi gizlenir, Temiz Kurulumda klasor modu aynen calisir; (d) USB bellek yazarken baglanti koparsa acik mesaj; (e) USB hazirlanirken Windows'un 'surucuyu bicimlendirin' uyarisi engellendi (ShellHWDetection gecici durdurulur); (f) Microsoft araci (MCT) kapaninca kaydedilen ISO otomatik bulunur, kirmizi hata yerine sakin bilgi verilir; Fido 715-123130 (IP engeli) icin anlasilir mesaj.
   - v1.3 rev. 13: Bootable USB (secenek 4) Mod 3: MBR, ilk bolum FAT32 kurulum (ISO boyutu + pay, en az 8 GB, aktif) + kalan alan NTFS 'VERI' bolumu (buyuk dosyalar icin); hem Legacy hem UEFI acilir. Mod 2 (tek FAT32) varsayilan kalir.
   - v1.3 rev. 12: ISO kaynak menusu: 1 = hazir ISO (bilgisayar + USB tek listede taranir, USB'dekiler [USB] etiketiyle en ustte; bulunamazsa USB takip Enter ile yeniden tara), 2 = Indir Motor A (Fido), 3 = Indir Motor B (ESD/MCT katalogu). Indirme basarisizsa: tekrar dene / diger motor / resmi MCT. TEST motor sorusu kaldirildi.
   - v1.3 rev. 11: A ve B ikisi de basarisiz olursa yedek menu: 1 tekrar dene, 2 resmi Microsoft Media Creation Tool'u indirip ac (imza kontrollu; ISO'yu o kaydeder, sonra 'Mevcut ISO' ile secilir), 0 vazgec.
@@ -58,6 +59,7 @@ $UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 New-Item -ItemType Directory -Force -Path $workDir, $setupDir | Out-Null
 $script:MedyaKlasor = $null
 $script:Ana99 = $false
+$script:SonIso = ""
 
 # Kurulu Windows arayuz dili; olmazsa sistem yerel ayarina don.
 $sysCulture = ""
@@ -162,7 +164,7 @@ function Get-UzakBoyut([string]$Url, [string]$UserAgent) {
 }
 
 # Indirme ilerleme satirini ayni satirda gunceller (yuzde biliniyorsa yuzde + kalan sure, bilinmiyorsa GB + hiz).
-function Show-IndirmeIlerleme([int64]$Simdi, [int64]$Baslangic, [int64]$Toplam, [datetime]$Basla) {
+function Show-IndirmeIlerleme([int64]$Simdi, [int64]$Baslangic, [int64]$Toplam, [datetime]$Basla, [string]$Etiket = "Indiriliyor") {
     $sn = [math]::Max(1, ((Get-Date) - $Basla).TotalSeconds)
     $hiz = (($Simdi - $Baslangic) / 1MB) / $sn
     if ($Toplam -gt 0) {
@@ -172,7 +174,7 @@ function Show-IndirmeIlerleme([int64]$Simdi, [int64]$Baslangic, [int64]$Toplam, 
             $dk = [math]::Ceiling((($Toplam - $Simdi) / 1MB) / $hiz / 60)
             if ($dk -le 1) { $kalan = " | kalan <1 dk" } else { $kalan = " | kalan ~{0} dk" -f $dk }
         }
-        $m = "   Indiriliyor: %{0} | {1} / {2} GB | {3} MB/sn{4}" -f $y, [math]::Round($Simdi / 1GB, 2), [math]::Round($Toplam / 1GB, 2), [math]::Round($hiz, 1), $kalan
+        $m = "   {5}: %{0} | {1} / {2} GB | {3} MB/sn{4}" -f $y, [math]::Round($Simdi / 1GB, 2), [math]::Round($Toplam / 1GB, 2), [math]::Round($hiz, 1), $kalan, $Etiket
     } else {
         $m = "   Indiriliyor: {0} GB indirildi | {1} MB/sn" -f [math]::Round($Simdi / 1GB, 2), [math]::Round($hiz, 1)
     }
@@ -214,7 +216,7 @@ function Invoke-ResilientDownload {
             try { $kod = Invoke-CurlIlerlemeli -Url $Url -OutFile $OutFile -UserAgent $UserAgent -Toplam $toplamBoyut } catch { $kod = $null }
         }
         if ($null -eq $kod) {
-            & curl.exe -L -f -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 1024 --speed-time 120 $Url -o $OutFile
+            & curl.exe -L -f -sS -C - -A $UserAgent --ssl-no-revoke --connect-timeout 25 --speed-limit 1024 --speed-time 120 $Url -o $OutFile
             $kod = $LASTEXITCODE
         }
         if ($kod -eq 0 -and (Test-Path $OutFile)) {
@@ -245,6 +247,57 @@ function Invoke-Dism {
     $argStr = ($DismArgs | ForEach-Object { if ("$_" -match '\s') { '"' + $_ + '"' } else { "$_" } }) -join ' '
     $p = Start-Process -FilePath "dism.exe" -ArgumentList $argStr -NoNewWindow -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "DISM hatasi (kod: $($p.ExitCode)): $($DismArgs -join ' ')" }
+}
+
+$script:UsbKoptuMesaji = "USB bellek baglantisi koptu (disk bulunamadi). Belegi cikarip tekrar takin (sanal makinede Aygitlar > USB menusunden yeniden baglayin), sonra bu islemi bastan baslatin."
+
+# Belirtilen numarali disk hala sistemde mi? (USB koptu mu kontrolu)
+function Test-UsbDiskVar([int]$No) {
+    try { return [bool](Get-Disk -Number $No -ErrorAction Stop) } catch { return $false }
+}
+
+# Windows ADK'daki oscdimg.exe yolu; yoksa bos metin. (Motor B'nin ISO uretmesi icin gerekir.)
+function Get-OscdimgYolu {
+    foreach ($o in @("${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe", "$env:SystemRoot\System32\oscdimg.exe")) {
+        if (Test-Path $o) { return $o }
+    }
+    return ""
+}
+
+# install.wim'i FAT32 icin boler. DISM bolme sirasinda yuzde gostermez; olusan .swm dosyalarinin toplam boyutundan kendi ilerleme satirimizi cizeriz.
+function Invoke-DismBolunuyor([string]$Wim, [string]$SwmDosya, [int64]$WimBoyut, [int]$DiskNo) {
+    $swmKlasor = Split-Path -Parent $SwmDosya
+    $log = Join-Path $env:TEMP "frk_dism_bol.log"
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $argStr = '/Split-Image "/ImageFile:{0}" "/SWMFile:{1}" /FileSize:3800' -f $Wim, $SwmDosya
+    $p = Start-Process -FilePath "dism.exe" -ArgumentList $argStr -NoNewWindow -PassThru -RedirectStandardOutput $log
+    $null = $p.Handle
+    $t0 = Get-Date
+    $say = 0
+    while (-not $p.HasExited) {
+        Start-Sleep -Milliseconds 1000
+        $say++
+        $yazilan = [int64]0
+        try { foreach ($f in @(Get-ChildItem -LiteralPath $swmKlasor -Filter "install*.swm" -File -ErrorAction SilentlyContinue)) { $yazilan += [int64]$f.Length } } catch {}
+        Show-IndirmeIlerleme $yazilan 0 $WimBoyut $t0 "Bolunuyor"
+        if (($say % 5) -eq 0 -and -not (Test-UsbDiskVar $DiskNo)) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+            [Console]::Write("`r" + (" " * 110) + "`r")
+            throw $script:UsbKoptuMesaji
+        }
+    }
+    $p.WaitForExit()
+    [Console]::Write("`r" + (" " * 110) + "`r")
+    $kod = $p.ExitCode
+    if ($null -eq $kod) { $kod = -1 }
+    if ([int]$kod -ne 0) {
+        if (-not (Test-UsbDiskVar $DiskNo)) { throw $script:UsbKoptuMesaji }
+        $son = ""
+        try { $son = ((Get-Content -LiteralPath $log -Tail 6 -ErrorAction SilentlyContinue) -join " ") } catch {}
+        throw ("DISM bolme hatasi (kod: {0}). {1}" -f $kod, $son)
+    }
+    if (-not (Test-Path -LiteralPath $SwmDosya)) { throw "install.wim bolunemedi (install.swm olusmadi)." }
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
 }
 
 function Select-WinSurumVeDil {
@@ -309,7 +362,12 @@ function Get-IsoFido {
         if (-not $link) {
             $hataMetni = (($cikti | Out-String).Trim())
             if ($hataMetni.Length -gt 400) { $hataMetni = $hataMetni.Substring(0, 400) }
-            Write-Host "[1/2 MOTOR - A] Baglanti alinamadi (IP/oturum engeli olabilir). Fido cevabi: $hataMetni" -ForegroundColor Yellow
+            if ($hataMetni -match '715|123130|unable to complete|cannot process|banned|anonymi|blocked|engel') {
+                Write-Host "[1/2 MOTOR - A] Microsoft bu internet baglantisindan ISO indirmeyi reddetti (IP/konum engeli)." -ForegroundColor Yellow
+                Write-Host "   Cozum: telefonun internetini (hotspot) deneyin, VPN varsa kapatin; ya da asagidaki menuden diger yolu secin." -ForegroundColor Yellow
+            } else {
+                Write-Host "[1/2 MOTOR - A] Baglanti alinamadi (IP/oturum engeli olabilir). Fido cevabi: $hataMetni" -ForegroundColor Yellow
+            }
             return $false
         }
         Write-Host "[1/2 MOTOR - A] Resmi Microsoft baglantisi alindi, indiriliyor (kaldigi yerden devam eder)..." -ForegroundColor Green
@@ -333,12 +391,9 @@ function Get-IsoFido {
 function Get-IsoEsd {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [switch]$SadeceKlasor)
 
-    $oscdimg = ""
-    foreach ($o in @("${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe", "$env:SystemRoot\System32\oscdimg.exe")) {
-        if (Test-Path $o) { $oscdimg = $o; break }
-    }
+    $oscdimg = Get-OscdimgYolu
     if (-not $SadeceKlasor -and -not $oscdimg) {
-        Write-Host "[1/2 MOTOR - B] ISO uretmek icin oscdimg.exe (Windows ADK) gerekli, atlaniyor." -ForegroundColor Yellow
+        Write-Host "[1/2 MOTOR - B] Bu motor ISO dosyasi icin ek arac (Windows ADK) ister, burada kullanilmiyor. (Temiz Kurulum secenegindeki klasor modunda sorunsuz calisir.)" -ForegroundColor Yellow
         return $false
     }
     $langKod = switch ($Dil) {
@@ -458,27 +513,46 @@ function Start-ResmiMct {
         Remove-Item $mctDosya -Force -ErrorAction SilentlyContinue
         return
     }
-    Write-Host "[TAMAM] Microsoft imzasi dogru. Arac aciliyor: 'ISO dosyasi' secenegini secip kaydedin." -ForegroundColor Green
+    Write-Host "[TAMAM] Microsoft imzasi dogru. Arac aciliyor: Kabul et > Dil/Surum > 'ISO dosyasi' > Kaydet adimlarini izleyin." -ForegroundColor Green
+    $mctBasla = Get-Date
     Start-Process -FilePath $mctDosya -Wait
-    Write-Host "ISO'yu kaydettiyseniz bu menuden 'Mevcut ISO' secenegiyle secin (liste otomatik bulur)." -ForegroundColor Yellow
+    Write-Host "`nKaydedilen ISO araniyor..." -ForegroundColor Cyan
+    $adaylar = @(Find-IsoDosyalari | Where-Object { $_.LastWriteTime -ge $mctBasla.AddMinutes(-1) -and $_.Length -gt 3GB } | Sort-Object LastWriteTime -Descending)
+    foreach ($a in $adaylar) {
+        $kilitli = $false
+        try { $fs = [System.IO.File]::Open($a.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None); $fs.Close() } catch { $kilitli = $true }
+        if (-not $kilitli) {
+            Write-Host ("[TAMAM] Yeni kaydedilen ISO bulundu: {0}  ({1})" -f $a.FullName, (Format-Boyut ([int64]$a.Length))) -ForegroundColor Green
+            return [string]$a.FullName
+        }
+    }
+    Write-Host "[BILGI] Yeni bir ISO bulunamadi (arac ISO kaydedilmeden kapatilmis olabilir). Baska bir yere kaydettiyseniz 'Hazir ISO' secenegi onu bulur." -ForegroundColor Yellow
+    return $null
 }
 
 # Once A, sonra B. Ikisi de basarisizsa yedek menu (tekrar dene / resmi MCT / vazgec).
 function Get-HibritIso {
     param([string]$WinSurum, [string]$Dil, [string]$HedefYol, [string]$Motor = "", [switch]$KlasorOlur)
+    $script:SonIso = $HedefYol
     while ($true) {
         if (Get-HibritIsoDene -WinSurum $WinSurum -Dil $Dil -HedefYol $HedefYol -Motor $Motor -KlasorOlur:$KlasorOlur) { return $true }
         Write-Host "`n[UYARI] Indirme basarisiz oldu. Ne yapmak istersiniz?" -ForegroundColor Yellow
         Write-Host " 1 - Tekrar dene" -ForegroundColor White
         $diger = ""
         if ($Motor -eq "A") { $diger = "B" } elseif ($Motor -eq "B") { $diger = "A" }
+        if ($diger -eq "B" -and -not $KlasorOlur -and -not (Get-OscdimgYolu)) { $diger = "" }
         if ($diger) { Write-Host " 2 - Diger motoru dene (Motor $diger)" -ForegroundColor White }
         Write-Host " 3 - Resmi Microsoft Media Creation Tool'u indir ve ac (ISO'yu o kaydeder)" -ForegroundColor White
         Write-Host " 0 - Vazgec" -ForegroundColor Red
         $c = (Read-Host "Secim").Trim()
         if ($c -eq "1") { continue }
         if ($c -eq "2" -and $diger) { $Motor = $diger; continue }
-        if ($c -eq "3") { Start-ResmiMct -WinSurum $WinSurum; return $false }
+        if ($c -eq "3") {
+            $mctSonuc = @(Start-ResmiMct -WinSurum $WinSurum)
+            $bulunanIso = $mctSonuc | Where-Object { $_ -is [string] -and $_ -like "*.iso" } | Select-Object -Last 1
+            if ($bulunanIso) { $script:SonIso = [string]$bulunanIso; $script:MedyaKlasor = $null; return $true }
+            return $false
+        }
         return $false
     }
 }
@@ -1444,8 +1518,8 @@ while ($true) {
                 $masaustoIso = "$env:USERPROFILE\Desktop\Windows" + $w + "_" + $d + ".iso"
                 $mt = (Read-Host "Motor (Enter = otomatik A sonra B | A = Fido | B = ESD)").Trim().ToUpper()
                 if ($mt -ne "A" -and $mt -ne "B") { $mt = "" }
-                if (Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso -Motor $mt) { Write-Host "`n[TAMAM] ISO hazir: $masaustoIso" -ForegroundColor Green }
-                else { Write-Host "`n[HATA] ISO hicbir motorla hazirlanamadi." -ForegroundColor Red }
+                if (Get-HibritIso -WinSurum $w -Dil $d -HedefYol $masaustoIso -Motor $mt) { Write-Host "`n[TAMAM] ISO hazir: $($script:SonIso)" -ForegroundColor Green }
+                else { Write-Host "`n[BILGI] ISO hazirlanamadi, islem yapilmadi. Isterseniz ayni menuden tekrar deneyebilirsiniz." -ForegroundColor Yellow }
                 Duraklat
             }
             "2" {
@@ -1462,8 +1536,8 @@ while ($true) {
                     $bilgi = Select-WinSurumVeDil
                     if ($null -eq $bilgi) { break }
                     if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -Motor $kaynak -KlasorOlur) {
-                        [void](Start-WindowsSetup -IsoYolu $isoDosya -MedyaKlasor $script:MedyaKlasor -TemizKurulum $false)
-                    } else { Write-Host "[HATA] ISO hicbir motorla hazirlanamadi." -ForegroundColor Red }
+                        [void](Start-WindowsSetup -IsoYolu $script:SonIso -MedyaKlasor $script:MedyaKlasor -TemizKurulum $false)
+                    } else { Write-Host "[BILGI] ISO hazirlanamadi, islem yapilmadi. Isterseniz ayni menuden tekrar deneyebilirsiniz." -ForegroundColor Yellow }
                 }
                 Duraklat
             }
@@ -1525,8 +1599,8 @@ while ($true) {
                     [void](Start-WindowsSetup -IsoYolu $yol -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
                 } else {
                     if (Get-HibritIso -WinSurum $bilgi.Win -Dil $bilgi.Dil -HedefYol $isoDosya -Motor $kaynak -KlasorOlur) {
-                        [void](Start-WindowsSetup -IsoYolu $isoDosya -MedyaKlasor $script:MedyaKlasor -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
-                    } else { Write-Host "[HATA] ISO hicbir motorla hazirlanamadi, kurulum baslatilmadi." -ForegroundColor Red }
+                        [void](Start-WindowsSetup -IsoYolu $script:SonIso -MedyaKlasor $script:MedyaKlasor -TemizKurulum $true -OfficeSurum $officePaket -OfficeLisans $officeLisans)
+                    } else { Write-Host "[BILGI] ISO hazirlanamadi, kurulum baslatilmadi. Isterseniz ayni menuden tekrar deneyebilirsiniz." -ForegroundColor Yellow }
                 }
                 Duraklat
             }
@@ -1565,6 +1639,13 @@ while ($true) {
                 if ($onay -ne "E" -and $onay -ne "e") { break }
 
                 $n = [int]$diskNo
+                # Bolum olusturulurken Windows'un "surucuyu bicimlendirmeniz gerekli" penceresi cikmasin diye gecici olarak durdurulur; islem sonunda geri acilir.
+                $shellCalisiyordu = $false
+                try {
+                    $shSvc = Get-Service -Name ShellHWDetection -ErrorAction Stop
+                    if ($shSvc.Status -eq "Running") { $shellCalisiyordu = $true; Stop-Service -Name ShellHWDetection -Force -ErrorAction SilentlyContinue }
+                } catch {}
+                try {
                 Clear-Disk -Number $n -RemoveData -RemoveOEM -Confirm:$false
                 $stil = "MBR"; if ($gpt) { $stil = "GPT" }
                 if ((Get-Disk -Number $n).PartitionStyle -eq "RAW") { Initialize-Disk -Number $n -PartitionStyle $stil }
@@ -1590,10 +1671,13 @@ while ($true) {
                     if (Test-Path $wim) { $wimBoyut = [int64](Get-Item $wim).Length }
                     $beklenenKopya = [int64](Get-KlasorBoyut "$isoHarf\") - $wimBoyut
                     $kopyaKod = Invoke-RobocopyIlerlemeli "$isoHarf\" "$usbHarf\" @("/E", "/XF", "install.wim", "/NFL", "/NDL", "/NJH", "/NJS", "/NP") $beklenenKopya
-                    if ($null -eq $kopyaKod -or $kopyaKod -ge 8) { throw "Kopyalama hatasi (robocopy kodu: $kopyaKod). FAT32'de 4 GB ustu dosya olabilir." }
+                    if ($null -eq $kopyaKod -or $kopyaKod -ge 8) {
+                        if (-not (Test-UsbDiskVar $n)) { throw $script:UsbKoptuMesaji }
+                        throw "Kopyalama hatasi (robocopy kodu: $kopyaKod). FAT32'de 4 GB ustu dosya olabilir."
+                    }
                     if (Test-Path $wim) {
                         Write-Host "install.wim FAT32 icin bolunuyor..." -ForegroundColor Cyan
-                        Invoke-Dism @("/Split-Image", "/ImageFile:$wim", "/SWMFile:$usbHarf\sources\install.swm", "/FileSize:3800")
+                        Invoke-DismBolunuyor $wim "$usbHarf\sources\install.swm" $wimBoyut $n
                     }
                     if (-not $gpt) {
                         $bs = "$isoHarf\boot\bootsect.exe"
@@ -1602,6 +1686,9 @@ while ($true) {
                     }
                     Write-Host "[TAMAM] Bootable USB hazirlandi ($usbHarf)!" -ForegroundColor Green
                 } finally { Dismount-DiskImage -ImagePath $yol | Out-Null }
+                } finally {
+                    if ($shellCalisiyordu) { Start-Service -Name ShellHWDetection -ErrorAction SilentlyContinue }
+                }
                 Duraklat
             }
             "5" {
